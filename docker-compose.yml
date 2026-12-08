@@ -1,34 +1,36 @@
+# 用现成镜像部署（推荐）。不需要克隆源码。
+#   docker compose up -d
+# 升级：docker compose pull && docker compose up -d
 services:
   superlotto:
-    build: .
-    image: superlotto:latest
+    image: zz3656/superlotto:latest
     container_name: superlotto
     restart: unless-stopped
     ports:
+      # 宿主机端口:容器端口（容器内固定 8080）
       - "${APP_PORT:-8848}:8080"
     environment:
-      TZ: Asia/Shanghai
-      # 是否允许自助注册（false 时只能由管理员建号）
+      TZ: "${TZ:-Asia/Shanghai}"
+      # 是否允许自助注册；false 时只能由管理员在「我的 → 管理员」里建号
       REGISTRATION_OPEN: "${REGISTRATION_OPEN:-true}"
-      # 非空时注册需要填这个邀请码；挂公网时建议设置
+      # 非空时注册必须填这个邀请码；挂到公网建议设置
       REGISTRATION_CODE: "${REGISTRATION_CODE:-}"
-      # 非开奖时段的兜底同步间隔（分钟）；0 表示关闭后台同步
+      # 非开奖时段的兜底同步间隔（分钟），0 表示关闭后台同步
       SYNC_INTERVAL_MIN: "${SYNC_INTERVAL_MIN:-15}"
-      # 开奖窗口内的轮询间隔（秒）与等待时长（分钟）
+      # 开奖窗口（周一/三/六 21:25 后）的轮询间隔（秒）
       SYNC_FAST_SEC: "${SYNC_FAST_SEC:-60}"
+      # 开奖后等待结果的最长分钟数，超过转回慢速轮询
       SYNC_WAIT_MIN: "${SYNC_WAIT_MIN:-50}"
     volumes:
-      # 数据目录：draws.json 开奖数据 / tickets.json 号码 / settings.json 成员与偏好
+      # 全部数据：开奖记录 / 账号 / 号码 / 会话。备份这一个目录即可。
       - ./data:/data
     healthcheck:
       test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
-        ]
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
       interval: 30s
       timeout: 6s
       retries: 3
-      start_period: 15s
+      start_period: 20s

@@ -52,13 +52,88 @@
   验票时按**期号**自动选择规则版本，不会用新规则去算旧彩票。
 - 固定奖金额、8 亿阈值档位、追加比例均已用官方历史开奖数据逐期回归校验（见 `test/rules.test.mjs`）。
 
-## 快速开始
+## 部署（Docker Compose）
 
-### 方式一：直接用现成镜像（NAS 推荐，不需要源码）
+镜像同时提供 `linux/amd64` 与 `linux/arm64`，x86 NAS 和 ARM 小主机都能直接拉。**不需要克隆源码**。
+
+### 三条命令跑起来
 
 ```bash
-docker run -d --name superlotto \
-  --restart unless-stopped \
+mkdir -p ~/superlotto && cd ~/superlotto
+curl -O https://raw.githubusercontent.com/zz3656/superlotto/main/docker-compose.yml
+docker compose up -d
+```
+
+打开 `http://<NAS-IP>:8848`。
+
+### compose 文件
+
+`docker-compose.yml` 的全部内容如下，也可以直接把这段粘到 NAS 的「Docker → 项目 → 新建」里：
+
+```yaml
+services:
+  superlotto:
+    image: zz3656/superlotto:latest
+    container_name: superlotto
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-8848}:8080"     # 宿主机端口:容器端口
+    environment:
+      TZ: "${TZ:-Asia/Shanghai}"
+      REGISTRATION_OPEN: "${REGISTRATION_OPEN:-true}"
+      REGISTRATION_CODE: "${REGISTRATION_CODE:-}"
+      SYNC_INTERVAL_MIN: "${SYNC_INTERVAL_MIN:-15}"
+      SYNC_FAST_SEC: "${SYNC_FAST_SEC:-60}"
+      SYNC_WAIT_MIN: "${SYNC_WAIT_MIN:-50}"
+    volumes:
+      - ./data:/data                 # 全部数据都在这里
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 20s
+```
+
+需要改配置时，在同目录建一个 `.env`（参考 [.env.example](.env.example)），compose 会自动读取：
+
+```bash
+cp .env.example .env
+# 至少把 REGISTRATION_CODE 改成自己的
+docker compose up -d
+```
+
+### 从源码构建（想改代码时）
+
+```bash
+git clone https://github.com/zz3656/superlotto.git && cd superlotto
+cp .env.example .env
+docker compose -f docker-compose.build.yml up -d --build
+```
+
+### 升级
+
+```bash
+cd ~/superlotto
+docker compose pull && docker compose up -d
+```
+
+数据在 `./data`，升级不会动它。
+
+### 备份与恢复
+
+只需要备份一个目录：
+
+```bash
+tar czf superlotto-data-$(date +%F).tar.gz data/
+```
+
+恢复时把 `data/` 放回 compose 同目录再 `docker compose up -d` 即可。里面是开奖记录、账号（口令为 scrypt 加盐散列）、号码、会话。
+
+### 不用 compose 也可以
+
+```bash
+docker run -d --name superlotto --restart unless-stopped \
   -p 8848:8080 \
   -v /你的路径/superlotto-data:/data \
   -e TZ=Asia/Shanghai \
@@ -66,44 +141,27 @@ docker run -d --name superlotto \
   zz3656/superlotto:latest
 ```
 
-或者用附带的 `docker-compose.hub.yml`：
+### 本地开发（不用容器）
 
 ```bash
-curl -O https://raw.githubusercontent.com/zz3656/superlotto/main/docker-compose.hub.yml
-docker compose -f docker-compose.hub.yml up -d
+npm start          # 默认 0.0.0.0:8080，DATA_DIR=./data
+PORT=8848 npm start
+npm test           # 49 项单元测试
+npm run seed       # 从官方接口重建 data/seed.json
 ```
 
-打开 `http://<NAS-IP>:8848`。镜像同时提供 `linux/amd64` 与 `linux/arm64`，x86 NAS 和 ARM 小主机都能直接拉。
+需要 Node ≥ 20.11（用到内置 `fetch`）。没有 npm 依赖，不需要 `npm install`。
 
-### 方式二：克隆源码自己构建
-
-```bash
-git clone https://github.com/zz3656/superlotto.git && cd superlotto
-cp .env.example .env        # 可选：设置 APP_PORT / REGISTRATION_CODE
-docker compose up -d --build
-```
-
-数据落在宿主机 `./data`：
+### 数据目录
 
 | 文件 | 内容 |
 |---|---|
-| `data/draws.json` | 开奖记录（首次启动从镜像内的 `seed/draws.json` 复制，之后由定时同步更新） |
+| `data/draws.json` | 开奖记录（首次启动从镜像内置种子复制，之后由定时同步更新） |
 | `data/tickets.json` | 保存的号码 |
 | `data/users.json` | 账号（口令为 scrypt 加盐散列，无明文） |
 | `data/sessions.json` | 登录会话（只存令牌的 SHA-256） |
 
 删掉 `draws.json` 会重新从内置种子（全量历史，约 2900 期）初始化。
-
-### 方式三：本地直接跑
-
-```bash
-npm start          # 默认 0.0.0.0:8080，DATA_DIR=./data
-PORT=8848 npm start
-npm test           # 31 项单元测试（规则引擎 / 生成器 / 统计）
-npm run seed       # 从官方接口重建 data/seed.json
-```
-
-需要 Node ≥ 20.11（用到内置 `fetch`）。没有 npm 依赖，不需要 `npm install`。
 
 ## 环境变量
 
@@ -120,21 +178,19 @@ npm run seed       # 从官方接口重建 data/seed.json
 
 ## 部署到 NAS（fnOS / 群晖 / unRAID 等）
 
-1. 把仓库放到 NAS 上（`git clone` 或直接拷贝目录），或用 `docker save superlotto:latest | gzip > superlotto.tar.gz` 传到 NAS 后 `docker load -i`。
-2. `docker compose up -d`（fnOS 也可在「Docker → 项目 → 新建」里粘贴 compose 内容）。
-3. 端口 `8080` 映射到宿主机，NAS 局域网内用 `http://<NAS-IP>:8080` 打开。
+**fnOS**：Docker → 项目 → 新建，把上面的 compose 内容粘进去，项目目录填 `/vol1/1000/docker/superlotto`，启动即可。项目目录下会自动生成 `data/`。
 
-**反向代理 / 穿透域名**：把域名指到 `NAS-IP:8080` 即可，容器只跑 HTTP，TLS 交给穿透/反代（Cloudflare Tunnel、frp + Caddy、Nginx Proxy Manager 都行）。
-暴露到公网前建议设置 `REGISTRATION_CODE`（或 `REGISTRATION_OPEN=false`），否则任何人注册一个账号就能用你的实例存号码。读类页面本来就是公开的。
+**群晖**：Container Manager → 项目 → 新增，来源选「创建 docker-compose.yml」，粘贴同样内容。
 
-`X-Forwarded-*` 之类的头用不上，应用不依赖它们；`/api/health` 可直接给反代做健康检查。
+**unRAID / 命令行**：`mkdir -p /mnt/user/appdata/superlotto && cd 该目录 && curl -O .../docker-compose.yml && docker compose up -d`。
 
-## 手机安装（vivo / Android）
+端口默认映射到宿主机 **8848**（改 `.env` 里的 `APP_PORT` 即可）。
 
-1. 手机浏览器打开你的域名。
-2. **必须 HTTPS** 才能「安装」为应用（Service Worker 限制）；HTTP 下只能当普通网页用。
-3. Chrome：菜单 → **添加到主屏幕 / 安装应用**。vivo 自带浏览器：菜单 → **添加到桌面**。
-4. 装好后图标是红蓝双球，点开全屏无地址栏，离线也能看到上次同步的开奖数据（Service Worker 兜底）。
+**反向代理 / 穿透域名**：把域名指到 `NAS-IP:8848`，容器只跑 HTTP，TLS 交给穿透/反代（Cloudflare Tunnel、frp + Caddy、Nginx Proxy Manager 都行）。
+
+暴露到公网前建议设置 `REGISTRATION_CODE`（或 `REGISTRATION_OPEN=false`），否则任何人注册一个账号就能用你的实例存号码。
+
+`/api/health` 可直接给反代做健康检查；应用不依赖 `X-Forwarded-*`。
 
 ## 接口
 
@@ -207,6 +263,9 @@ git tag v0.3.0 && git push origin v0.3.0
 server/        零依赖后端：index(HTTP+路由) auth(账号/会话) rules(规则引擎) stats(统计) generate(选号) sync(同步) store(存储)
 public/        前端：index.html + css/app.css + js/{app,api,ui,util}.js + js/pages/*
 data/seed.json 内置全量历史开奖数据（首次启动的种子）
+docker-compose.yml        用现成镜像部署（推荐）
+docker-compose.build.yml  从源码构建
+.env.example              端口 / 注册策略 / 同步节拍
 scripts/       build-seed.mjs 重建种子
 test/          node:test 单元测试（49 项）
 .github/       GitHub Actions：测试 → 容器冒烟 → 多架构镜像推送
