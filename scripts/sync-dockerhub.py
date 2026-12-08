@@ -94,7 +94,18 @@ def main():
                 return 0
             return fail(f"意外状态码 {resp.getcode()}")
     except urllib.error.HTTPError as err:
-        return fail(f"更新失败 (HTTP {err.code}): {err.read().decode()[:300]}")
+        body = err.read().decode()[:300]
+        # 简介属于「仓库元数据」，Docker Hub 把它放在和 Delete 同一权限档；
+        # Read & Write 的 token 能推镜像，但改简介会 403 insufficient scope。
+        # 这不是构建失败，只提示、不让流水线变红。
+        if err.code == 403 and "insufficient scope" in body:
+            print("⚠️ 跳过简介同步：token 权限不足")
+            print("   Docker Hub 把仓库简介归到「Read, Write, & Delete」权限档，")
+            print("   当前 token 只有 Read & Write（推镜像够用，改简介不够）。")
+            print("   去 https://app.docker.com/settings/personal-access-tokens 新建一个")
+            print("   带 Read, Write, & Delete 的 token，覆盖 DOCKERHUB_TOKEN 即可。")
+            return 0
+        return fail(f"更新失败 (HTTP {err.code}): {body}")
     except Exception as err:  # noqa: BLE001
         return fail(f"更新异常: {err}")
 
