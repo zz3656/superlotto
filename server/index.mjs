@@ -166,6 +166,13 @@ function nowCST() {
   return new Date(Date.now() + 8 * 3600 * 1000);
 }
 
+/** 带 +08:00 偏移的 ISO 时间：既符合标准又能一眼看出是北京时间 */
+function localIso(input = new Date()) {
+  const d = new Date(new Date(input).getTime() + 8 * 3600 * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}+08:00`;
+}
+
 function ymd(d) {
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
 }
@@ -259,9 +266,11 @@ function overview(req) {
       draws: store.draws.length,
       users: store.users.length,
       lastSyncAt: store.meta.lastSyncAt,
+      lastSyncAtLocal: store.meta.lastSyncAt ? localIso(store.meta.lastSyncAt) : null,
       lastSyncStatus: store.meta.lastSyncStatus,
       lastSyncError: store.meta.lastSyncError,
     },
+    serverTime: localIso(),
     sync: {
       enabled: SYNC_ENABLED,
       mode: syncState.mode,
@@ -536,6 +545,9 @@ async function apiRoute(req, res, url) {
       users: store.users.length,
       latest: latestDraw()?.i ?? null,
       lastSyncAt: store.meta.lastSyncAt,
+      lastSyncAtLocal: store.meta.lastSyncAt ? localIso(store.meta.lastSyncAt) : null,
+      serverTime: localIso(),
+      timezone: 'Asia/Shanghai (UTC+8)',
       dataDir: DATA_DIR,
     });
   }

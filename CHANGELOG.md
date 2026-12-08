@@ -2,6 +2,12 @@
 
 遵循 [语义化版本](https://semver.org/lang/zh-CN/)。`vX.Y.Z` 标签会触发 GitHub Actions 构建多架构镜像。
 
+## 0.2.2
+
+- API 时间字段补全：`/api/health` 与 `/api/overview` 在原有 UTC 的 `lastSyncAt` 之外，新增
+  `lastSyncAtLocal` / `serverTime`（带 `+08:00` 偏移）与 `timezone`，避免把 `...T08:33Z` 误读成本地时间
+- 文档：Docker Compose 提升为主推部署方式，镜像版与源码构建版拆成两个文件；补充升级、备份恢复、NAS 具体步骤
+
 ## 0.2.1
 
 - 启动期隐藏顶栏与底部导航，未登录时首屏**只显示登录框**
