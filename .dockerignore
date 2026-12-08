@@ -4,6 +4,13 @@ node_modules
 data/draws.json
 data/tickets.json
 data/settings.json
+data/users.json
+data/sessions.json
+data/*.legacy-*.json
+.github
+docs
+CHANGELOG.md
+LICENSE
 *.log
 .DS_Store
 test

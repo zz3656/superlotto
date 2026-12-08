@@ -1,0 +1,142 @@
+name: Build & Push Docker Image
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  IMAGE_NAME: superlotto
+
+jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: node --test
+        run: node --test test/
+
+  smoke:
+    name: Container smoke test
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image (load locally)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: superlotto:ci
+
+      - name: Run container and probe /api/health
+        run: |
+          set -euo pipefail
+          mkdir -p ci-data
+          docker run -d --name sl -p 8848:8080 -v "$PWD/ci-data:/data" \
+            -e SYNC_INTERVAL_MIN=0 -e TZ=Asia/Shanghai superlotto:ci
+          ok=0
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8848/api/health -o /tmp/health.json; then ok=1; break; fi
+            sleep 2
+          done
+          echo "--- health ---"; cat /tmp/health.json || true
+          if [ "$ok" != "1" ]; then docker logs sl; exit 1; fi
+
+          jq -e '.ok == true' /tmp/health.json > /dev/null
+          jq -e '.draws > 1000' /tmp/health.json > /dev/null
+          echo "内置种子已生效：$(jq -r '.draws' /tmp/health.json) 期"
+
+          # 未登录访问受保护接口必须是 401（登录墙生效）
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8848/api/overview)
+          echo "未登录 /api/overview -> $code"
+          [ "$code" = "401" ]
+
+          # 静态首页可访问
+          curl -fsS http://127.0.0.1:8848/ -o /tmp/index.html
+          grep -q '大乐透选号台' /tmp/index.html
+
+      - name: Dump container logs
+        if: always()
+        run: docker logs sl || true
+
+  build:
+    name: Build & push (linux/amd64, linux/arm64)
+    needs: [test, smoke]
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check Docker Hub credentials
+        id: creds
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -z "${DOCKERHUB_USERNAME}" ] || [ -z "${DOCKERHUB_TOKEN}" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=跳过推送::未配置 DOCKERHUB_USERNAME / DOCKERHUB_TOKEN，只做构建校验"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        if: steps.creds.outputs.ready == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,format=short
+          labels: |
+            org.opencontainers.image.title=超级大乐透选号台
+            org.opencontainers.image.description=自托管的大乐透工具：官方开奖数据、规则引擎验票、统计与选号
+            org.opencontainers.image.licenses=MIT
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: ${{ steps.creds.outputs.ready == 'true' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Summary
+        run: |
+          {
+            echo "### 镜像"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+            echo "推送：${{ steps.creds.outputs.ready }}"
+          } >> "$GITHUB_STEP_SUMMARY"

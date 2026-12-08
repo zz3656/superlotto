@@ -1,5 +1,9 @@
 # 大乐透选号台 · SuperLotto
 
+[![Build & Push Docker Image](https://github.com/zz3656/superlotto/actions/workflows/docker.yml/badge.svg)](https://github.com/zz3656/superlotto/actions/workflows/docker.yml)
+[![Docker Pulls](https://img.shields.io/docker/pulls/zz3656/superlotto)](https://hub.docker.com/r/zz3656/superlotto)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 中国体育彩票「超级大乐透」的自托管工具：官方开奖数据、按期号自动套用规则版本的验票引擎、统计分析与选号生成器。
 一个 Node 进程（零第三方依赖）+ 一份静态前端，打成单容器，跑在 NAS 上，手机浏览器打开即用（可添加到主屏幕）。
 
@@ -50,15 +54,34 @@
 
 ## 快速开始
 
-### 方式一：Docker Compose（NAS 推荐）
+### 方式一：直接用现成镜像（NAS 推荐，不需要源码）
 
 ```bash
-git clone <this repo> superlotto && cd superlotto
+docker run -d --name superlotto \
+  --restart unless-stopped \
+  -p 8848:8080 \
+  -v /你的路径/superlotto-data:/data \
+  -e TZ=Asia/Shanghai \
+  -e REGISTRATION_CODE=换成你自己的邀请码 \
+  zz3656/superlotto:latest
+```
+
+或者用附带的 `docker-compose.hub.yml`：
+
+```bash
+curl -O https://raw.githubusercontent.com/zz3656/superlotto/main/docker-compose.hub.yml
+docker compose -f docker-compose.hub.yml up -d
+```
+
+打开 `http://<NAS-IP>:8848`。镜像同时提供 `linux/amd64` 与 `linux/arm64`，x86 NAS 和 ARM 小主机都能直接拉。
+
+### 方式二：克隆源码自己构建
+
+```bash
+git clone https://github.com/zz3656/superlotto.git && cd superlotto
 cp .env.example .env        # 可选：设置 APP_PORT / REGISTRATION_CODE
 docker compose up -d --build
 ```
-
-打开 `http://<NAS-IP>:8080`。
 
 数据落在宿主机 `./data`：
 
@@ -71,7 +94,7 @@ docker compose up -d --build
 
 删掉 `draws.json` 会重新从内置种子（全量历史，约 2900 期）初始化。
 
-### 方式二：本地直接跑
+### 方式三：本地直接跑
 
 ```bash
 npm start          # 默认 0.0.0.0:8080，DATA_DIR=./data
@@ -158,6 +181,26 @@ npm run seed       # 从官方接口重建 data/seed.json
 首页「数据更新于」下面会显示当前处于哪种模式、下次检查时间，不用猜。
 官方接口不可达时，界面照常展示本地已有数据，只是「数据更新于」不会变。
 
+## 开源与发布
+
+- 仓库：<https://github.com/zz3656/superlotto>（MIT）
+- 镜像：<https://hub.docker.com/r/zz3656/superlotto>
+
+推送 `main` 会跑 `.github/workflows/docker.yml`：先跑 49 项单元测试，再构建镜像、起容器打 `/api/health` 做冒烟验证（同时校验未登录访问受保护接口返回 401），通过后才推镜像。
+
+打标签发版（会额外产出 `X.Y.Z` / `X.Y` 标签的镜像，`latest` 始终跟随 `main`）：
+
+```bash
+git tag v0.3.0 && git push origin v0.3.0
+```
+
+需要在仓库 **Settings → Secrets and variables → Actions** 里配置两个 secret，否则流水线只做构建校验、不推送：
+
+| Secret | 值 |
+|---|---|
+| `DOCKERHUB_USERNAME` | `zz3656` |
+| `DOCKERHUB_TOKEN` | Docker Hub → Account settings → Security → New Access Token（读+写权限） |
+
 ## 目录结构
 
 ```
@@ -165,7 +208,8 @@ server/        零依赖后端：index(HTTP+路由) auth(账号/会话) rules(�
 public/        前端：index.html + css/app.css + js/{app,api,ui,util}.js + js/pages/*
 data/seed.json 内置全量历史开奖数据（首次启动的种子）
 scripts/       build-seed.mjs 重建种子
-test/          node:test 单元测试
+test/          node:test 单元测试（49 项）
+.github/       GitHub Actions：测试 → 容器冒烟 → 多架构镜像推送
 ```
 
 ## 许可

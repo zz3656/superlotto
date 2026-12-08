@@ -1,8 +1,14 @@
 node_modules/
+
+# 运行时数据（含口令散列与会话，绝不入库）
 data/draws.json
 data/tickets.json
 data/settings.json
+data/users.json
+data/sessions.json
+data/*.legacy-*.json
 data/*.tmp
+
+.env
 .DS_Store
 *.log
-.env
