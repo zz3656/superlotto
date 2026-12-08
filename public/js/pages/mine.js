@@ -126,6 +126,17 @@ function adminBlock(users, me) {
           </div>`
         )}
       </div>
+      <hr class="divider" />
+      <div class="stack-sm">
+        <span class="field-label">直接建号（不需要对方自己注册）</span>
+        <div class="cluster" style="gap:8px">
+          <input class="input input-sm" data-ref="new-user" placeholder="用户名" maxlength="16" style="flex:1; min-width:110px" />
+          <button class="btn btn-ghost btn-sm" data-act="admin-create">创建账号</button>
+        </div>
+        <span class="faint" style="font-size:var(--fs-2xs)">
+          会自动生成一次性密码，对方登录后可在「账号设置」里改。
+        </span>
+      </div>
       <div data-ref="admin-msg"></div>
     </div>`
   );
@@ -305,6 +316,28 @@ export async function render(ctx) {
   });
 
   if (isAdminUser) {
+    ctx.register('admin-create', async (data, target) => {
+      const input = node.querySelector('[data-ref="new-user"]');
+      const username = (input?.value || '').trim();
+      if (!username) return ctx.toast('请填写用户名');
+      target.disabled = true;
+      try {
+        const res = await ctx.api.adminCreate(username, '', 'user');
+        adminMsg.replaceChildren(
+          el(h`<div class="notice">
+            <div class="stack-sm" style="gap:6px">
+              <span>「${res.user.username}」已创建，初始密码：</span>
+              <span class="tmp-password">${res.password}</span>
+              <span class="faint" style="font-size:var(--fs-2xs)">只显示这一次，请现在告诉对方。</span>
+            </div>
+          </div>`)
+        );
+        input.value = '';
+      } finally {
+        target.disabled = false;
+      }
+    });
+
     ctx.register('admin-reset', async (data, target) => {
       if (target.dataset.armed !== '1') {
         target.dataset.armed = '1';

@@ -440,6 +440,20 @@ async function apiRoute(req, res, url) {
     return sendJson(res, 200, { ok: true, users: rows });
   }
 
+  if (pathname === '/api/admin/users' && method === 'POST') {
+    const auth = requireAdmin(req, res);
+    if (!auth) return;
+    const body = await readBody(req);
+    const username = String(body.username || '').trim();
+    if (findByUsername(username)) return sendError(res, 409, '用户名已被占用');
+    const password = String(body.password || '').trim() || crypto.randomBytes(6).toString('base64url').slice(0, 10);
+    const invalid = validateCredentials(username, password);
+    if (invalid) return sendError(res, 400, invalid);
+    const role = body.role === 'admin' ? 'admin' : 'user';
+    const user = await createUser({ username, password, role });
+    return sendJson(res, 200, { ok: true, user: publicUser(user), password });
+  }
+
   if (pathname.startsWith('/api/admin/users/') && method === 'POST') {
     const auth = requireAdmin(req, res);
     if (!auth) return;

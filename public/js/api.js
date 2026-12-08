@@ -72,6 +72,8 @@ export const api = {
 
   /* 管理员 */
   adminUsers: () => request('/api/admin/users'),
+  adminCreate: (username, password, role) =>
+    request('/api/admin/users', { method: 'POST', body: { username, password, role } }),
   adminReset: (id, password) => request(`/api/admin/users/${id}/reset`, { method: 'POST', body: { password } }),
   adminRole: (id, role) => request(`/api/admin/users/${id}/role`, { method: 'POST', body: { role } }),
   adminDelete: (id) => request(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
