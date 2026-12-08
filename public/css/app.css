@@ -1478,3 +1478,43 @@ details.disclosure .disclosure-body {
   font-weight: 700;
   letter-spacing: 0.04em;
 }
+
+/* ---------------------------- 启动 / 登录形态 ---------------------------- */
+
+/* 还没确定登录态之前，不要闪一下顶栏和底部导航 */
+body.app-booting .topbar,
+body.app-booting .tabbar {
+  display: none !important;
+}
+
+body.app-login .topbar,
+body.app-login .tabbar {
+  display: none !important;
+}
+
+.boot-splash {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 60vh;
+  opacity: 0.9;
+}
+
+.boot-splash .ball {
+  animation: bootPulse 1.2s var(--ease) infinite alternate;
+}
+
+.boot-splash .ball + .ball {
+  animation-delay: 160ms;
+}
+
+@keyframes bootPulse {
+  from {
+    opacity: 0.55;
+    transform: translateY(2px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

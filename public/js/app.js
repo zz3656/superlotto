@@ -38,7 +38,6 @@ const titleEl = document.getElementById('page-title');
 const subEl = document.getElementById('page-sub');
 const toastEl = document.getElementById('toast');
 const tabbar = document.getElementById('tabbar');
-const topbar = document.querySelector('.topbar');
 const userChip = document.getElementById('user-chip');
 
 const state = {
@@ -182,8 +181,8 @@ async function render() {
     if (name && tab.dataset.tab === name) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
-  tabbar.style.display = page === 'login' ? 'none' : '';
-  topbar.style.display = page === 'login' ? 'none' : '';
+  document.body.classList.toggle('app-login', page === 'login');
+  document.body.classList.remove('app-booting');
 
   ctx.setTitle(mod.title || '大乐透选号台', '');
   view.replaceChildren(
@@ -205,7 +204,15 @@ async function render() {
     if (result?.onMount) result.onMount(node);
   } catch (err) {
     if (token !== renderToken) return;
+    if (err.needLogin) {
+      // 会话失效/未登录：回到登录页，不显示一屏错误
+      setUser(null);
+      const target = location.hash && !location.hash.startsWith('#/login') ? location.hash : '#/home';
+      location.hash = `#/login?next=${encodeURIComponent(target)}`;
+      return;
+    }
     console.error(err);
+    document.body.classList.remove('app-booting');
     view.replaceChildren(
       el(h`<div class="stack" style="padding-top:8px">
         <div class="notice notice-bad">
@@ -290,6 +297,7 @@ window.addEventListener('hashchange', render);
     console.warn('初始化失败', err);
   }
   await render();
+  document.body.classList.remove('app-booting');
 })();
 
 window.__sl = { state, render, ctx };
