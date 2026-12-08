@@ -12,8 +12,11 @@ services:
       REGISTRATION_OPEN: "${REGISTRATION_OPEN:-true}"
       # 非空时注册需要填这个邀请码；挂公网时建议设置
       REGISTRATION_CODE: "${REGISTRATION_CODE:-}"
-      # 自动同步官方开奖结果的间隔（分钟），0 表示只在启动时同步
+      # 非开奖时段的兜底同步间隔（分钟）；0 表示关闭后台同步
       SYNC_INTERVAL_MIN: "${SYNC_INTERVAL_MIN:-15}"
+      # 开奖窗口内的轮询间隔（秒）与等待时长（分钟）
+      SYNC_FAST_SEC: "${SYNC_FAST_SEC:-60}"
+      SYNC_WAIT_MIN: "${SYNC_WAIT_MIN:-50}"
     volumes:
       # 数据目录：draws.json 开奖数据 / tickets.json 号码 / settings.json 成员与偏好
       - ./data:/data

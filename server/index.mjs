@@ -9,6 +9,7 @@ import crypto from 'node:crypto';
 
 import { initStore, store, latestDraw, recentDraws, getDraw, saveTickets, saveUsers, saveSessions, DATA_DIR } from './store.mjs';
 import { syncLatest, syncAll } from './sync.mjs';
+import { cstNow, ymd as ymdOfCst, syncPlan, nextDrawMoment } from './schedule.mjs';
 import { computeStats, statsContext, profile } from './stats.mjs';
 import { generate, STRATEGIES, combinationCount, ticketCost, singleTicketOdds, DEFAULT_FILTERS } from './generate.mjs';
 import { evaluate, rulesForIssue, rulesSummary, currentRuleset, isHighPool, TOTAL_COMBOS } from './rules.mjs';
@@ -37,6 +38,10 @@ const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
 const SYNC_INTERVAL_MIN = Number(process.env.SYNC_INTERVAL_MIN ?? 15);
+const SYNC_SLOW_MS = (SYNC_INTERVAL_MIN > 0 ? SYNC_INTERVAL_MIN : 30) * 60 * 1000;
+const SYNC_FAST_SEC = Math.max(20, Number(process.env.SYNC_FAST_SEC ?? 60));
+const SYNC_WAIT_MIN = Math.max(10, Number(process.env.SYNC_WAIT_MIN ?? 50));
+const SYNC_ENABLED = SYNC_INTERVAL_MIN !== 0;
 const APP_VERSION = JSON.parse(await readFile(path.join(__dirname, '..', 'package.json'), 'utf8')).version;
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
@@ -124,9 +129,11 @@ function clearSessionCookie(req, res) {
 }
 
 function authOf(req) {
+  if (req.__auth !== undefined) return req.__auth;
   const token = parseCookies(req)[COOKIE];
   const hit = readSession(token);
-  return hit ? { ...hit, token } : null;
+  req.__auth = hit ? { ...hit, token } : null;
+  return req.__auth;
 }
 
 function clientIp(req) {
@@ -136,14 +143,10 @@ function clientIp(req) {
 
 /** 写操作必须先登录；同时拒绝非 JSON 的表单式请求，降低 CSRF 面 */
 function requireAuth(req, res) {
+  if (req.__auth) return req.__auth;
   const auth = authOf(req);
   if (!auth) {
     sendError(res, 401, '请先登录', { needLogin: true });
-    return null;
-  }
-  const type = String(req.headers['content-type'] || '');
-  if (req.method !== 'GET' && !type.includes('application/json')) {
-    sendError(res, 415, '写操作需要 application/json');
     return null;
   }
   return auth;
@@ -259,6 +262,17 @@ function overview(req) {
       lastSyncStatus: store.meta.lastSyncStatus,
       lastSyncError: store.meta.lastSyncError,
     },
+    sync: {
+      enabled: SYNC_ENABLED,
+      mode: syncState.mode,
+      reason: syncState.reason,
+      drawMoment: syncState.drawMoment,
+      nextAt: syncState.nextAt,
+      lastAttemptAt: syncState.at,
+      failures: syncState.failures,
+      fastIntervalSec: SYNC_FAST_SEC,
+      slowIntervalMin: Math.round(SYNC_SLOW_MS / 60000),
+    },
     user: publicUser(auth?.user || null),
     auth: registrationPolicy(),
     odds: singleTicketOdds(),
@@ -352,9 +366,28 @@ function csvEscape(value) {
 
 /* ------------------------------ 路由 ------------------------------ */
 
+const PUBLIC_PATHS = new Set([
+  '/api/health',
+  '/api/auth/me',
+  '/api/auth/login',
+  '/api/auth/register',
+  '/api/auth/logout',
+]);
+
 async function apiRoute(req, res, url) {
   const { pathname, searchParams } = url;
   const method = req.method || 'GET';
+
+  // 默认全站需要登录：只有健康检查与登录/注册入口开放
+  if (!PUBLIC_PATHS.has(pathname)) {
+    const type = String(req.headers['content-type'] || '');
+    if (method !== 'GET' && !type.includes('application/json')) {
+      return sendError(res, 415, '写操作需要 application/json');
+    }
+    const auth = authOf(req);
+    if (!auth) return sendError(res, 401, '请先登录', { needLogin: true });
+    req.__auth = auth;
+  }
 
   /* ---------- 账号 ---------- */
 
@@ -676,8 +709,8 @@ async function apiRoute(req, res, url) {
   }
 
   if (pathname === '/api/me/export.csv' && method === 'GET') {
-    const auth = authOf(req);
-    if (!auth) return sendError(res, 401, '请先登录');
+    const auth = requireAuth(req, res);
+    if (!auth) return;
     const items = userTicketList(auth.user.id, 'all').reverse();
     const head = ['期号', '开奖日期', '前区', '后区', '追加', '倍数', '投入(元)', '命中', '奖级', '中奖(元)'];
     const lines = [head.join(',')];
@@ -821,17 +854,71 @@ async function bootSync() {
   else console.warn('[sync] 同步失败：', latest.error);
 }
 
-bootSync().catch((err) => console.warn('[sync] 启动同步异常：', err.message));
+bootSync()
+  .catch((err) => console.warn('[sync] 启动同步异常：', err.message))
+  .finally(() => {
+    if (!SYNC_ENABLED) return;
+    const plan = planSync();
+    syncState.mode = plan.mode;
+    syncState.reason = plan.reason;
+    syncState.drawMoment = plan.drawMoment || null;
+    console.log(`[sync] 自动同步已启动：${plan.reason}（${plan.mode === 'fast' ? `${SYNC_FAST_SEC} 秒` : `${Math.round(SYNC_SLOW_MS / 60000)} 分钟`}一次）`);
+    scheduleSync(plan.intervalMs);
+  });
 
-if (SYNC_INTERVAL_MIN > 0) {
-  const timer = setInterval(() => {
-    syncLatest({ pageSize: 30 })
-      .then((r) => {
-        if (r.added) console.log(`[sync] 新增 ${r.added} 期，最新 ${r.latest}`);
-      })
-      .catch((err) => console.warn('[sync] 定时同步失败：', err.message));
-  }, SYNC_INTERVAL_MIN * 60 * 1000);
-  timer.unref?.();
+const syncState = {
+  mode: 'idle',
+  reason: '启动中',
+  drawMoment: null,
+  at: null,
+  nextAt: null,
+  failures: 0,
+};
+
+let syncTimer = null;
+
+function planSync() {
+  return syncPlan({
+    now: cstNow(),
+    latestDrawDate: latestDraw()?.d ?? null,
+    waitMinutes: SYNC_WAIT_MIN,
+    fastMs: SYNC_FAST_SEC * 1000,
+    slowMs: SYNC_SLOW_MS,
+  });
+}
+
+function scheduleSync(delayMs) {
+  if (!SYNC_ENABLED) return;
+  clearTimeout(syncTimer);
+  syncState.nextAt = new Date(Date.now() + delayMs).toISOString();
+  syncTimer = setTimeout(runSyncTick, delayMs);
+  syncTimer.unref?.();
+}
+
+async function runSyncTick() {
+  const plan = planSync();
+  syncState.mode = plan.mode;
+  syncState.reason = plan.reason;
+  syncState.drawMoment = plan.drawMoment || null;
+  try {
+    const res = await syncLatest({ pageSize: 30 });
+    syncState.at = new Date().toISOString();
+    if (res.ok) {
+      syncState.failures = 0;
+      if (res.added) console.log(`[sync] 新增 ${res.added} 期，最新 ${res.latest}`);
+    } else {
+      syncState.failures += 1;
+      console.warn('[sync] 同步失败：', res.error);
+    }
+  } catch (err) {
+    syncState.failures += 1;
+    syncState.at = new Date().toISOString();
+    console.warn('[sync] 同步异常：', err.message);
+  }
+  const backoff = syncState.failures ? Math.min(8, 2 ** Math.min(syncState.failures, 3)) : 1;
+  const delay = plan.intervalMs * backoff;
+  if (plan.mode === 'fast') console.log(`[sync] ${plan.reason}，${Math.round(delay / 1000)} 秒后再试`);
+  scheduleSync(delay);
 }
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

@@ -187,9 +187,15 @@ export async function render(ctx) {
     }
   }
 
-  const syncLabel = stats.lastSyncAt
-    ? `数据更新于 ${new Date(stats.lastSyncAt).toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
-    : '尚未同步过官方数据';
+  const sync = overview.sync || {};
+  const timeFmt = (iso) =>
+    new Date(iso).toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const syncLabel = stats.lastSyncAt ? `数据更新于 ${timeFmt(stats.lastSyncAt)}` : '尚未同步过官方数据';
+  const autoSyncLine = !sync.enabled
+    ? '自动同步已关闭（手动点「立即同步」）'
+    : sync.mode === 'fast'
+      ? `${sync.reason} · 每 ${sync.fastIntervalSec} 秒检查一次`
+      : `自动同步：每 ${sync.slowIntervalMin} 分钟检查一次${sync.nextAt ? ` · 下次 ${timeFmt(sync.nextAt)}` : ''}`;
 
   const node = el(h`<div class="stack" style="gap:var(--sp-5)">
     ${meBlock(user, summary)}
@@ -204,6 +210,7 @@ export async function render(ctx) {
             ? h`<button class="btn btn-ghost btn-sm" data-act="sync">立即同步</button>`
             : ''}
         </div>
+        <span class="faint" style="font-size:var(--fs-xs)">${autoSyncLine}</span>
         <span class="faint" style="font-size:var(--fs-xs)">
           共 ${fmtInt(stats.draws)} 期 · 数据源：中国体彩网官方接口 · 每注一等奖概率 ${fmtOneIn(overview.odds.oneIn)}
         </span>

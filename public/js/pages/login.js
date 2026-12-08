@@ -6,7 +6,7 @@ export const title = '登录';
 let mode = 'login'; // login | register
 
 function formNode(ctx, state) {
-  const auth = ctx.state.overview?.auth || { registrationOpen: true, needsCode: false, hasUsers: true };
+  const auth = ctx.state.auth || ctx.state.overview?.auth || { registrationOpen: true, needsCode: false, hasUsers: true };
   const canRegister = auth.registrationOpen !== false;
   const isRegister = mode === 'register' && canRegister;
 
@@ -20,7 +20,7 @@ function formNode(ctx, state) {
       <div>
         <div style="font-size:var(--fs-xl); font-weight:680; letter-spacing:-0.01em">大乐透选号台</div>
         <div class="faint" style="font-size:var(--fs-xs)">
-          ${isRegister ? '新建账号，号码按账号独立保存' : '登录后可以保存号码、查看中奖'}
+          ${isRegister ? '新建账号，号码按账号独立保存' : '登录后查看开奖、统计与你的号码本'}
         </div>
       </div>
     </div>
@@ -55,7 +55,7 @@ function formNode(ctx, state) {
       </button>
       <p class="footnote" style="text-align:center">
         ${isRegister
-          ? ctx.state.overview?.auth?.hasUsers === false
+          ? auth.hasUsers === false
             ? '这是本实例的第一个账号，将自动成为管理员。'
             : '号码只保存在你自己的账号下，别人看不到。'
           : '忘记密码需要管理员在「我的 → 管理员」里重置。'}
@@ -96,7 +96,7 @@ export async function render(ctx, params) {
       await ctx.loadOverview(true);
       ctx.toast(res.firstUser ? `欢迎，${res.user.username}（管理员）` : `欢迎回来，${res.user.username}`);
       const next = new URLSearchParams((location.hash.split('?')[1] || '')).get('next');
-      ctx.nav(next && next.startsWith('#/') ? next : '#/mine');
+      ctx.nav(next && next.startsWith('#/') && !next.startsWith('#/login') ? next : '#/home');
     } catch (err) {
       showError(err.message);
     } finally {

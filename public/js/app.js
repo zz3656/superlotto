@@ -44,8 +44,20 @@ const userChip = document.getElementById('user-chip');
 const state = {
   overview: null,
   user: null,
+  auth: null,
   busy: false,
 };
+
+/** 同一台设备换人登录时，把 Service Worker 里缓存的接口数据清掉，避免看到上一个人的号码 */
+async function clearCaches() {
+  try {
+    if (typeof caches === 'undefined') return;
+    const keys = await caches.keys();
+    await Promise.all(keys.map((k) => caches.delete(k)));
+  } catch {
+    /* 忽略 */
+  }
+}
 
 let actions = {};
 let toastTimer = null;
@@ -89,7 +101,9 @@ export async function loadOverview(force = false) {
 }
 
 function setUser(user, { silent = false } = {}) {
+  const prevId = state.user?.id || null;
   state.user = user || null;
+  if ((user?.id || null) !== prevId) clearCaches();
   if (user) {
     userChip.textContent = user.username;
     userChip.setAttribute('aria-label', `账号：${user.username}`);
@@ -121,7 +135,8 @@ const ctx = {
   },
   requireLogin(next) {
     if (state.user) return true;
-    const target = next || location.hash || '#/mine';
+    const raw = next || location.hash || '#/home';
+    const target = raw.startsWith('#/login') ? '#/home' : raw;
     toast('请先登录');
     nav(`#/login?next=${encodeURIComponent(target)}`);
     return false;
@@ -144,8 +159,22 @@ setUnauthorizedHandler((err) => {
 });
 
 async function render() {
-  const token = ++renderToken;
   const { page, name, params } = parseRoute();
+
+  // 全站默认要求登录：未登录只能停在登录页
+  if (!state.user && page !== 'login') {
+    const target = location.hash && !location.hash.startsWith('#/login') ? location.hash : '#/home';
+    location.hash = `#/login?next=${encodeURIComponent(target)}`;
+    return;
+  }
+  if (state.user && page === 'login') {
+    const next = params?.query?.get('next');
+    const target = next && next.startsWith('#/') && !next.startsWith('#/login') ? next : '#/home';
+    location.hash = target;
+    return;
+  }
+
+  const token = ++renderToken;
   const mod = PAGES[page] || PAGES.home;
   actions = {};
 
@@ -253,11 +282,13 @@ window.addEventListener('hashchange', render);
 
 (async function boot() {
   try {
-    await loadOverview(true);
+    const me = await api.authMe();
+    state.auth = me.auth;
+    setUser(me.user, { silent: true });
+    if (me.user) await loadOverview(true);
   } catch (err) {
-    console.warn('overview 加载失败', err);
+    console.warn('初始化失败', err);
   }
-  setUser(state.overview?.user || null, { silent: true });
   await render();
 })();
 
