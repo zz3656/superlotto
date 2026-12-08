@@ -1,8 +1,8 @@
-// 应用外壳：路由、全局状态、动作分发。
-import { api, getPin, setPin } from './api.js';
+// 应用外壳：路由、全局状态、动作分发、登录态。
+import { api, setUnauthorizedHandler } from './api.js';
 import * as util from './util.js';
 import * as ui from './ui.js';
-import { h, el } from './util.js';
+import { h, el, esc } from './util.js';
 
 import * as pageHome from './pages/home.js';
 import * as pagePick from './pages/pick.js';
@@ -10,6 +10,7 @@ import * as pageStats from './pages/stats.js';
 import * as pageMine from './pages/mine.js';
 import * as pageRules from './pages/rules.js';
 import * as pageDraw from './pages/draw.js';
+import * as pageLogin from './pages/login.js';
 
 const PAGES = {
   home: pageHome,
@@ -18,6 +19,7 @@ const PAGES = {
   mine: pageMine,
   rules: pageRules,
   draw: pageDraw,
+  login: pageLogin,
 };
 
 const ROUTES = [
@@ -27,6 +29,7 @@ const ROUTES = [
   { re: /^\/stats$/, page: 'stats', name: 'stats' },
   { re: /^\/mine$/, page: 'mine', name: 'mine' },
   { re: /^\/rules$/, page: 'rules', name: 'rules' },
+  { re: /^\/login$/, page: 'login', name: '' },
   { re: /^\/draw\/(\d+)$/, page: 'draw', name: 'home', params: (m) => ({ issue: m[1] }) },
 ];
 
@@ -35,10 +38,12 @@ const titleEl = document.getElementById('page-title');
 const subEl = document.getElementById('page-sub');
 const toastEl = document.getElementById('toast');
 const tabbar = document.getElementById('tabbar');
+const topbar = document.querySelector('.topbar');
+const userChip = document.getElementById('user-chip');
 
 const state = {
   overview: null,
-  member: localStorage.getItem('sl-member') || '我',
+  user: null,
   busy: false,
 };
 
@@ -67,21 +72,36 @@ function register(name, fn) {
 
 function parseRoute() {
   const raw = location.hash.replace(/^#/, '') || '/home';
+  const [rawPath, rawQuery] = raw.split('?');
+  const query = new URLSearchParams(rawQuery || '');
   for (const route of ROUTES) {
-    const m = raw.match(route.re);
-    if (m) return { page: route.page, name: route.name, params: route.params ? route.params(m) : {} };
+    const m = rawPath.match(route.re);
+    if (m) return { page: route.page, name: route.name, params: { ...(route.params ? route.params(m) : {}), query } };
   }
-  return { page: 'home', name: 'home', params: {} };
+  return { page: 'home', name: 'home', params: { query } };
 }
 
 export async function loadOverview(force = false) {
   if (state.overview && !force) return state.overview;
   state.overview = await api.overview();
-  if (state.overview.members?.length && !state.overview.members.includes(state.member)) {
-    state.member = state.overview.members[0];
-    localStorage.setItem('sl-member', state.member);
-  }
+  if (state.overview.user) setUser(state.overview.user, { silent: true });
   return state.overview;
+}
+
+function setUser(user, { silent = false } = {}) {
+  state.user = user || null;
+  if (user) {
+    userChip.textContent = user.username;
+    userChip.setAttribute('aria-label', `账号：${user.username}`);
+    userChip.dataset.state = 'in';
+    userChip.classList.add('chip-user-on');
+  } else {
+    userChip.textContent = '登录';
+    userChip.setAttribute('aria-label', '登录或注册');
+    userChip.dataset.state = 'out';
+    userChip.classList.remove('chip-user-on');
+  }
+  if (!silent) state.overview = null;
 }
 
 const ctx = {
@@ -94,15 +114,34 @@ const ctx = {
   toast,
   register,
   loadOverview,
+  setUser,
   setTitle(title, sub = '') {
     titleEl.textContent = title;
     subEl.textContent = sub;
   },
-  setMember(name) {
-    state.member = name;
-    localStorage.setItem('sl-member', name);
+  requireLogin(next) {
+    if (state.user) return true;
+    const target = next || location.hash || '#/mine';
+    toast('请先登录');
+    nav(`#/login?next=${encodeURIComponent(target)}`);
+    return false;
+  },
+  async refreshAuth() {
+    const res = await api.authMe();
+    setUser(res.user, { silent: true });
+    return res.user;
   },
 };
+
+/* 任何请求返回 401 时统一切到登录页 */
+setUnauthorizedHandler((err) => {
+  if (!state.user) return;
+  setUser(null);
+  state.overview = null;
+  toast(err.message || '登录已过期，请重新登录');
+  const next = location.hash && location.hash.startsWith('#/login') ? '' : `?next=${encodeURIComponent(location.hash || '#/mine')}`;
+  if (!location.hash.startsWith('#/login')) location.hash = `#/login${next}`;
+});
 
 async function render() {
   const token = ++renderToken;
@@ -111,9 +150,11 @@ async function render() {
   actions = {};
 
   for (const tab of tabbar.querySelectorAll('.tab')) {
-    if (tab.dataset.tab === name) tab.setAttribute('aria-current', 'page');
+    if (name && tab.dataset.tab === name) tab.setAttribute('aria-current', 'page');
     else tab.removeAttribute('aria-current');
   }
+  tabbar.style.display = page === 'login' ? 'none' : '';
+  topbar.style.display = page === 'login' ? 'none' : '';
 
   ctx.setTitle(mod.title || '大乐透选号台', '');
   view.replaceChildren(
@@ -128,22 +169,18 @@ async function render() {
     const result = await mod.render(ctx, params);
     if (token !== renderToken) return;
     let node = result?.node || result;
-    if (result?.title) ctx.setTitle(result.title, result.sub || '');
+    if (result?.title !== undefined) ctx.setTitle(result.title, result.sub || '');
     if (!(node instanceof Node)) node = el(node);
     node.classList.add('page-enter');
     view.replaceChildren(node);
     if (result?.onMount) result.onMount(node);
-    window.scrollTo({ top: 0, behavior: 'instant' in window ? 'instant' : 'auto' });
   } catch (err) {
     if (token !== renderToken) return;
     console.error(err);
     view.replaceChildren(
       el(h`<div class="stack" style="padding-top:8px">
         <div class="notice notice-bad">
-          <div>
-            <strong>加载失败</strong><br />
-            ${err.message || '未知错误'}
-          </div>
+          <div><strong>加载失败</strong><br />${esc(err.message || '未知错误')}</div>
         </div>
         <button class="btn btn-ghost btn-block" data-act="__retry">重试</button>
       </div>`)
@@ -164,7 +201,7 @@ view.addEventListener('click', async (event) => {
     await handler(target.dataset, target, event);
   } catch (err) {
     console.error(err);
-    toast(err.message || '操作失败');
+    if (!err.needLogin) toast(err.message || '操作失败');
   }
 });
 
@@ -176,7 +213,7 @@ view.addEventListener('change', async (event) => {
     try {
       await handler(target.dataset, target, event);
     } catch (err) {
-      toast(err.message || '操作失败');
+      if (!err.needLogin) toast(err.message || '操作失败');
     }
   }
 });
@@ -196,6 +233,9 @@ document.addEventListener('click', async (event) => {
       else document.documentElement.dataset.size = 'lg';
       localStorage.setItem('sl-size', large ? 'normal' : 'lg');
       toast(large ? '标准字号' : '大字模式', 1200);
+    } else if (kind === 'user') {
+      if (state.user) nav('#/mine');
+      else nav(`#/login?next=${encodeURIComponent('#/mine')}`);
     }
     return;
   }
@@ -217,8 +257,8 @@ window.addEventListener('hashchange', render);
   } catch (err) {
     console.warn('overview 加载失败', err);
   }
+  setUser(state.overview?.user || null, { silent: true });
   await render();
 })();
 
-// 便于调试
-window.__sl = { state, getPin, setPin, render };
+window.__sl = { state, render, ctx };

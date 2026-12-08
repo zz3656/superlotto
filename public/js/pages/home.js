@@ -154,15 +154,45 @@ function recentBlock(items) {
   );
 }
 
+function meBlock(user, summary) {
+  if (!user) return '';
+  const pending = summary?.pending ?? 0;
+  const won = summary?.won ?? 0;
+  const wins = summary?.winCount ?? 0;
+  return h`<a href="#/mine" class="panel" style="display:flex; align-items:center; gap:var(--sp-3); text-decoration:none; color:inherit">
+    <span class="avatar" style="width:36px;height:36px;font-size:var(--fs-sm)">${user.username.slice(0, 1).toUpperCase()}</span>
+    <span class="stack-sm" style="gap:2px; flex:1; min-width:0">
+      <span style="font-weight:600">${user.username}</span>
+      <span class="faint" style="font-size:var(--fs-xs)">
+        ${summary ? `${summary.count} 注 · ${pending} 注待开奖${wins ? ` · 已中奖 ${wins} 次` : ''}` : '查看我的号码本'}
+      </span>
+    </span>
+    <span class="cluster" style="gap:4px">
+      ${won > 0 ? h`<span class="badge badge-good">+${fmtAmount(won)}</span>` : ''}
+      <span class="faint">›</span>
+    </span>
+  </a>`;
+}
+
 export async function render(ctx) {
   const overview = await ctx.loadOverview();
   const stats = overview.stats;
+  const user = ctx.state.user || overview.user;
+  let summary = null;
+  if (user) {
+    try {
+      summary = (await ctx.api.mySummary()).summary;
+    } catch {
+      summary = null;
+    }
+  }
 
   const syncLabel = stats.lastSyncAt
     ? `数据更新于 ${new Date(stats.lastSyncAt).toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}`
     : '尚未同步过官方数据';
 
   const node = el(h`<div class="stack" style="gap:var(--sp-5)">
+    ${meBlock(user, summary)}
     ${latestBlock(overview)}
     ${nextBlock(overview)}
     ${section('最近 10 期', recentBlock(overview.recent), h`<a href="#/stats" style="color:inherit;text-decoration:none">看统计 →</a>`)}
@@ -170,7 +200,9 @@ export async function render(ctx) {
       h`<div class="stack-sm">
         <div class="spread">
           <span class="row-label">${syncLabel}</span>
-          <button class="btn btn-ghost btn-sm" data-act="sync">立即同步</button>
+          ${user?.role === 'admin'
+            ? h`<button class="btn btn-ghost btn-sm" data-act="sync">立即同步</button>`
+            : ''}
         </div>
         <span class="faint" style="font-size:var(--fs-xs)">
           共 ${fmtInt(stats.draws)} 期 · 数据源：中国体彩网官方接口 · 每注一等奖概率 ${fmtOneIn(overview.odds.oneIn)}

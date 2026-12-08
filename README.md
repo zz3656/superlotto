@@ -21,10 +21,19 @@
 | 选号 | 7 种策略（纯随机 / 均衡形态 / 热号优先 / 冷号回补 / 遗漏优先 / 避开上期 / 自定义约束）、排除与必含号码、和值/奇偶/连号/重号约束、追加与倍数、成本实时计算、生成理由逐注可解释 |
 | 复式 / 胆拖 | 前区/后区胆拖点选，注数与金额实时结算，单张 2 万/3 万上限告警，一键复制投注单 |
 | 统计 | 30/50/100/200/全部 窗口；号码热力网格（出现次数+遗漏标记）、热号/冷号/遗漏榜、和值分布（实际 vs 精确理论值）、奇偶/大小/三区/连号/重号/尾数分布、后区分布 |
-| 我的 | 多成员分别保存号码、按期号筛选、**每注只对照自己买的期号验票**（未开奖显示「待开奖」）、投入/中奖/净额统计 |
+| 我的 | 账号体系（注册/登录/改密/退出）、号码只存自己名下、按期号筛选、**每注只对照自己买的期号验票**（未开奖显示「待开奖」）、投入/中奖/净额/中奖率汇总、中奖记录、CSV 导出；管理员可重置密码、升降管理员、删号 |
 | 规则 | 玩法、7 奖级奖金表（< 8 亿 / ≥ 8 亿两档）、追加投注的真实作用、13 个中奖条件的中奖概率、返奖率、三个历史规则版本 |
 
-其他：浅色/深色主题（跟随系统或手动切换）、大字模式、PWA（可添加到主屏幕，离线可看上次数据）、可选访问 PIN。
+其他：浅色/深色主题（跟随系统或手动切换）、大字模式、PWA（可添加到主屏幕，离线可看上次数据）。
+
+### 账号
+
+- **第一个注册的账号自动成为管理员**；之后注册的都是普通账号。
+- 开奖、统计、规则、选号生成**不需要登录**；保存号码、查看中奖、导出记录需要登录。
+- 口令用 scrypt 加盐散列存储；会话是服务端会话（HttpOnly + SameSite=Lax Cookie，30 天），改密或重置密码会立刻踢掉该账号的其它会话。
+- 登录失败 5 次锁定 15 分钟；写操作要求 `application/json`，降低 CSRF 面。
+- 号码按 `userId` 隔离，别人登录看不到你的号码本；删除账号会连带删除其号码。
+- 管理员在「我的 → 管理员 · 账号管理」里可以重置密码（生成一次性临时密码）、升降管理员、删除账号（至少保留一个管理员）。
 
 ## 规则口径（已核对官方原文与历史数据）
 
@@ -45,7 +54,7 @@
 
 ```bash
 git clone <this repo> superlotto && cd superlotto
-cp .env.example .env        # 可选：设置 APP_PORT / ACCESS_PIN
+cp .env.example .env        # 可选：设置 APP_PORT / REGISTRATION_CODE
 docker compose up -d --build
 ```
 
@@ -57,7 +66,8 @@ docker compose up -d --build
 |---|---|
 | `data/draws.json` | 开奖记录（首次启动从镜像内的 `seed/draws.json` 复制，之后由定时同步更新） |
 | `data/tickets.json` | 保存的号码 |
-| `data/settings.json` | 成员列表 |
+| `data/users.json` | 账号（口令为 scrypt 加盐散列，无明文） |
+| `data/sessions.json` | 登录会话（只存令牌的 SHA-256） |
 
 删掉 `draws.json` 会重新从内置种子（全量历史，约 2900 期）初始化。
 
@@ -78,7 +88,8 @@ npm run seed       # 从官方接口重建 data/seed.json
 |---|---|---|
 | `PORT` | `8080` | 容器内监听端口 |
 | `DATA_DIR` | `/data`（镜像内） | 数据目录，compose 挂载 `./data` |
-| `ACCESS_PIN` | 空 | 设置后，**写操作**（保存号码、成员管理、手动同步）需要 PIN；留空则全开放。穿透到公网时建议设置 |
+| `REGISTRATION_OPEN` | `true` | 是否允许自助注册。设 `false` 后只能由管理员建号 |
+| `REGISTRATION_CODE` | 空 | 非空时注册需填邀请码。穿透到公网时建议设置 |
 | `SYNC_INTERVAL_MIN` | `15` | 自动同步间隔（分钟），`0` 表示只在启动时同步 |
 | `TZ` | `Asia/Shanghai` | 时区，影响下期开奖/停售时间计算 |
 
@@ -89,7 +100,7 @@ npm run seed       # 从官方接口重建 data/seed.json
 3. 端口 `8080` 映射到宿主机，NAS 局域网内用 `http://<NAS-IP>:8080` 打开。
 
 **反向代理 / 穿透域名**：把域名指到 `NAS-IP:8080` 即可，容器只跑 HTTP，TLS 交给穿透/反代（Cloudflare Tunnel、frp + Caddy、Nginx Proxy Manager 都行）。
-`ACCESS_PIN` 建议在暴露到公网前设置，否则任何人都能往你的号码本里写东西（读操作永远是开放的）。
+暴露到公网前建议设置 `REGISTRATION_CODE`（或 `REGISTRATION_OPEN=false`），否则任何人注册一个账号就能用你的实例存号码。读类页面本来就是公开的。
 
 `X-Forwarded-*` 之类的头用不上，应用不依赖它们；`/api/health` 可直接给反代做健康检查。
 
@@ -110,17 +121,26 @@ npm run seed       # 从官方接口重建 data/seed.json
 | GET | `/api/draws/:issue` | 单期详情 |
 | GET | `/api/stats?window=100\|all` | 统计（频率/遗漏/和值/形态/区间/尾数） |
 | GET | `/api/rules` | 规则版本、奖级、概率、期望回报 |
-| GET | `/api/tickets?member=&issue=` | 我的号码（每注按自己的期号验票） |
-| POST | `/api/tickets` | 保存号码 |
+| GET | `/api/auth/me` | 当前登录用户与注册策略 |
+| POST | `/api/auth/register` | 注册（首个账号成为管理员） |
+| POST | `/api/auth/login` | 登录（失败限流） |
+| POST | `/api/auth/logout` | 退出 |
+| POST | `/api/auth/password` | 修改密码 |
+| GET | `/api/tickets?issue=` | 我的号码（每注按自己的期号验票） |
+| POST | `/api/tickets` | 保存号码（同一期同号码会去重） |
 | DELETE | `/api/tickets/:id` | 删除号码 |
-| GET/POST | `/api/members` | 成员列表 / 新建 |
-| DELETE | `/api/members/:name` | 删除成员及其号码 |
+| GET | `/api/me/summary` | 个人汇总：投入/中奖/待开奖/按期号明细/中奖记录 |
+| GET | `/api/me/export.csv` | 导出全部号码与中奖结果为 CSV |
+| GET | `/api/admin/users` | 账号列表（管理员） |
+| POST | `/api/admin/users/:id/reset` | 重置密码（管理员） |
+| POST | `/api/admin/users/:id/role` | 设为/取消管理员（管理员） |
+| DELETE | `/api/admin/users/:id` | 删除账号（管理员） |
 | POST | `/api/generate` | 选号（strategy/count/window/filters/append/multiple） |
 | POST | `/api/evaluate` | 批量验票 |
 | POST | `/api/tools/combos` | 复式胆拖注数计算 |
-| POST | `/api/sync` | 立即同步（`{full:true}` 全量回补） |
+| POST | `/api/sync` | 立即同步（管理员，`{full:true}` 全量回补） |
 
-写操作若设置了 `ACCESS_PIN`，需带请求头 `X-Access-Pin`。
+除公共读接口外，写操作都需要登录 Cookie；管理接口还需要 `role=admin`。
 
 ## 数据来源
 
@@ -132,7 +152,7 @@ npm run seed       # 从官方接口重建 data/seed.json
 ## 目录结构
 
 ```
-server/        零依赖后端：index(HTTP+路由) rules(规则引擎) stats(统计) generate(选号) sync(同步) store(存储)
+server/        零依赖后端：index(HTTP+路由) auth(账号/会话) rules(规则引擎) stats(统计) generate(选号) sync(同步) store(存储)
 public/        前端：index.html + css/app.css + js/{app,api,ui,util}.js + js/pages/*
 data/seed.json 内置全量历史开奖数据（首次启动的种子）
 scripts/       build-seed.mjs 重建种子

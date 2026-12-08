@@ -1,28 +1,32 @@
 // 极简 JSON 落盘存储。单进程、原子写（tmp + rename），写入串行化。
 import { mkdir, readFile, writeFile, rename, access, copyFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = process.cwd();
-export const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
+export const APP_ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+export const DATA_DIR = process.env.DATA_DIR || path.join(APP_ROOT, 'data');
 
 const FILES = {
   draws: path.join(DATA_DIR, 'draws.json'),
   tickets: path.join(DATA_DIR, 'tickets.json'),
   settings: path.join(DATA_DIR, 'settings.json'),
+  users: path.join(DATA_DIR, 'users.json'),
+  sessions: path.join(DATA_DIR, 'sessions.json'),
 };
 
 const SEED_CANDIDATES = [
   process.env.SEED_PATH,
-  path.join(ROOT, 'seed', 'draws.json'),
-  path.join(ROOT, 'data', 'seed.json'),
-  '/app/seed/draws.json',
+  path.join(APP_ROOT, 'seed', 'draws.json'),
+  path.join(APP_ROOT, 'data', 'seed.json'),
 ].filter(Boolean);
 
 export const store = {
   draws: [],
   drawsByIssue: new Map(),
   tickets: [],
-  settings: { members: [], pinRequired: false },
+  users: [],
+  sessions: [],
+  settings: {},
   meta: { lastSyncAt: null, lastSyncStatus: 'never', lastSyncError: null, seeded: false },
 };
 
@@ -83,13 +87,16 @@ export async function initStore() {
   store.tickets = await readJson(FILES.tickets, []);
   if (!Array.isArray(store.tickets)) store.tickets = [];
 
-  const settings = await readJson(FILES.settings, null);
-  if (settings && typeof settings === 'object') {
-    store.settings = { members: [], ...settings };
-  }
-  if (!Array.isArray(store.settings.members)) store.settings.members = [];
+  store.users = await readJson(FILES.users, []);
+  if (!Array.isArray(store.users)) store.users = [];
 
-  store.settings.pinRequired = Boolean(process.env.ACCESS_PIN);
+  store.sessions = await readJson(FILES.sessions, []);
+  if (!Array.isArray(store.sessions)) store.sessions = [];
+
+  const settings = await readJson(FILES.settings, null);
+  if (settings && typeof settings === 'object') store.settings = settings;
+
+  migrateLegacyTickets();
   return store;
 }
 
@@ -135,4 +142,30 @@ export function saveTickets() {
 
 export function saveSettings() {
   return serialize(() => atomicWrite(FILES.settings, JSON.stringify(store.settings, null, 2)));
+}
+
+export function saveUsers() {
+  return serialize(() => atomicWrite(FILES.users, JSON.stringify(store.users, null, 1)));
+}
+
+export function saveSessions() {
+  return serialize(() => atomicWrite(FILES.sessions, JSON.stringify(store.sessions, null, 0)));
+}
+
+/**
+ * 老数据迁移：上一版用自由文本 member 存「谁买的」，现在改成 userId。
+ * 这里只把 member 原样保留成 legacyMember 供管理员认领，不猜测归属。
+ */
+function migrateLegacyTickets() {
+  let changed = false;
+  for (const t of store.tickets) {
+    if (t.userId === undefined) {
+      t.userId = null;
+      if (t.member && !t.legacyMember) t.legacyMember = t.member;
+      delete t.member;
+      changed = true;
+    }
+  }
+  if (changed) saveTickets().catch(() => {});
+  return changed;
 }

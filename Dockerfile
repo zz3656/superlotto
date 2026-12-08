@@ -12,8 +12,6 @@ COPY server ./server
 COPY public ./public
 COPY data/seed.json ./seed/draws.json
 
-RUN mkdir -p /data
-
 EXPOSE 8080
 
 HEALTHCHECK --interval=30s --timeout=6s --start-period=15s --retries=3 \

@@ -1,4 +1,4 @@
-// 超级大乐透选号台 —— 零依赖 HTTP 服务：静态前端 + JSON API + 定时同步。
+// 超级大乐透选号台 —— 零依赖 HTTP 服务：账号体系 + 静态前端 + JSON API + 定时同步。
 import http from 'node:http';
 import path from 'node:path';
 import { createReadStream } from 'node:fs';
@@ -7,24 +7,43 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 
-import { initStore, store, latestDraw, recentDraws, getDraw, saveTickets, saveSettings, DATA_DIR } from './store.mjs';
+import { initStore, store, latestDraw, recentDraws, getDraw, saveTickets, saveUsers, saveSessions, DATA_DIR } from './store.mjs';
 import { syncLatest, syncAll } from './sync.mjs';
 import { computeStats, statsContext, profile } from './stats.mjs';
 import { generate, STRATEGIES, combinationCount, ticketCost, singleTicketOdds, DEFAULT_FILTERS } from './generate.mjs';
 import { evaluate, rulesForIssue, rulesSummary, currentRuleset, isHighPool, TOTAL_COMBOS } from './rules.mjs';
+import {
+  createUser,
+  findByUsername,
+  findById,
+  publicUser,
+  validateCredentials,
+  verifyPassword,
+  setPassword,
+  deleteUser,
+  createSession,
+  readSession,
+  destroySession,
+  pruneSessions,
+  checkLoginAllowed,
+  recordLoginFailure,
+  recordLoginSuccess,
+  isAdmin,
+  meetsRequirements,
+} from './auth.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
-const ACCESS_PIN = process.env.ACCESS_PIN || '';
 const SYNC_INTERVAL_MIN = Number(process.env.SYNC_INTERVAL_MIN ?? 15);
 const APP_VERSION = JSON.parse(await readFile(path.join(__dirname, '..', 'package.json'), 'utf8')).version;
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const DRAW_WEEKDAYS = [1, 3, 6]; // 周一、周三、周六
+const COOKIE = 'sl_sid';
 
-/* ------------------------------ 工具 ------------------------------ */
+/* ------------------------------ 基础工具 ------------------------------ */
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -50,8 +69,8 @@ function sendJson(res, status, payload) {
   res.end(body);
 }
 
-function sendError(res, status, message) {
-  sendJson(res, status, { ok: false, error: message });
+function sendError(res, status, message, extra = {}) {
+  sendJson(res, status, { ok: false, error: message, ...extra });
 }
 
 async function readBody(req, limit = 96 * 1024) {
@@ -68,6 +87,76 @@ async function readBody(req, limit = 96 * 1024) {
   } catch {
     throw new Error('请求体不是合法 JSON');
   }
+}
+
+function parseCookies(req) {
+  const raw = req.headers.cookie || '';
+  const out = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return out;
+}
+
+function isSecureRequest(req) {
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim();
+  return proto === 'https' || Boolean(req.socket.encrypted);
+}
+
+function setSessionCookie(req, res, token, maxAgeSeconds) {
+  const parts = [
+    `${COOKIE}=${encodeURIComponent(token)}`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    `Max-Age=${maxAgeSeconds}`,
+  ];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.setHeader('set-cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req, res) {
+  const parts = [`${COOKIE}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
+  if (isSecureRequest(req)) parts.push('Secure');
+  res.setHeader('set-cookie', parts.join('; '));
+}
+
+function authOf(req) {
+  const token = parseCookies(req)[COOKIE];
+  const hit = readSession(token);
+  return hit ? { ...hit, token } : null;
+}
+
+function clientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+  return fwd || req.socket.remoteAddress || 'unknown';
+}
+
+/** 写操作必须先登录；同时拒绝非 JSON 的表单式请求，降低 CSRF 面 */
+function requireAuth(req, res) {
+  const auth = authOf(req);
+  if (!auth) {
+    sendError(res, 401, '请先登录', { needLogin: true });
+    return null;
+  }
+  const type = String(req.headers['content-type'] || '');
+  if (req.method !== 'GET' && !type.includes('application/json')) {
+    sendError(res, 415, '写操作需要 application/json');
+    return null;
+  }
+  return auth;
+}
+
+function requireAdmin(req, res) {
+  const auth = requireAuth(req, res);
+  if (!auth) return null;
+  if (!isAdmin(auth.user)) {
+    sendError(res, 403, '需要管理员权限');
+    return null;
+  }
+  return auth;
 }
 
 function nowCST() {
@@ -110,12 +199,6 @@ function nextDrawInfo() {
   return null;
 }
 
-function requirePin(req) {
-  if (!ACCESS_PIN) return true;
-  const header = req.headers['x-access-pin'];
-  return typeof header === 'string' && header === ACCESS_PIN;
-}
-
 /* ------------------------------ 视图组装 ------------------------------ */
 
 function drawView(draw) {
@@ -139,9 +222,20 @@ function drawView(draw) {
   };
 }
 
-function overview() {
+function registrationPolicy() {
+  const req = meetsRequirements();
+  return {
+    registrationOpen: req.registrationOpen,
+    needsCode: Boolean(req.registrationCode),
+    sessionTtlDays: req.sessionTtlDays,
+    hasUsers: store.users.length > 0,
+  };
+}
+
+function overview(req) {
   const latest = latestDraw();
   const ruleset = currentRuleset();
+  const auth = authOf(req);
   return {
     ok: true,
     version: APP_VERSION,
@@ -158,22 +252,102 @@ function overview() {
         }
       : null,
     rules: { key: ruleset.key, label: ruleset.label, effective: ruleset.effective },
-    stats: { draws: store.draws.length, lastSyncAt: store.meta.lastSyncAt, lastSyncStatus: store.meta.lastSyncStatus, lastSyncError: store.meta.lastSyncError },
-    pinRequired: Boolean(ACCESS_PIN),
-    members: memberList(),
+    stats: {
+      draws: store.draws.length,
+      users: store.users.length,
+      lastSyncAt: store.meta.lastSyncAt,
+      lastSyncStatus: store.meta.lastSyncStatus,
+      lastSyncError: store.meta.lastSyncError,
+    },
+    user: publicUser(auth?.user || null),
+    auth: registrationPolicy(),
     odds: singleTicketOdds(),
     totalCombos: TOTAL_COMBOS,
   };
 }
 
-function memberList() {
-  const names = new Set(store.settings.members.map((m) => (typeof m === 'string' ? m : m.name)).filter(Boolean));
-  for (const t of store.tickets) if (t.member) names.add(t.member);
-  return [...names];
-}
+/* ------------------------------ 我的号码 ------------------------------ */
 
 function ticketCostOf(t) {
   return (2 + (t.append ? 1 : 0)) * (t.multiple || 1);
+}
+
+function evaluateTicket(t) {
+  const draw = t.issue ? getDraw(t.issue) : null;
+  const result = draw
+    ? evaluate({ front: t.front, back: t.back }, draw, { append: t.append, multiple: t.multiple })
+    : null;
+  return { ...t, cost: ticketCostOf(t), result, pending: !draw };
+}
+
+function userTicketList(userId, issueFilter) {
+  let list = store.tickets.filter((t) => t.userId === userId);
+  if (issueFilter && issueFilter !== 'all') list = list.filter((t) => t.issue === issueFilter);
+  return list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map(evaluateTicket);
+}
+
+function summarize(items) {
+  const spent = items.reduce((s, t) => s + t.cost, 0);
+  const won = items.reduce((s, t) => s + (t.result?.amount || 0), 0);
+  const pending = items.filter((t) => t.pending).length;
+  const wins = items.filter((t) => t.result?.won);
+  return {
+    count: items.length,
+    spent,
+    won,
+    net: won - spent,
+    pending,
+    winCount: wins.length,
+    winRate: items.length ? wins.length / items.length : 0,
+    bestLevel: wins.length ? Math.min(...wins.map((t) => t.result.level)) : null,
+  };
+}
+
+function issueOptions(userId) {
+  return [...new Set(store.tickets.filter((t) => t.userId === userId).map((t) => t.issue).filter(Boolean))]
+    .sort((a, b) => Number(b) - Number(a))
+    .map((issue) => ({ issue, drawn: Boolean(getDraw(issue)) }));
+}
+
+function meSummary(userId) {
+  const all = userTicketList(userId, 'all');
+  const byIssue = new Map();
+  for (const t of all) {
+    if (!t.issue) continue;
+    if (!byIssue.has(t.issue)) byIssue.set(t.issue, []);
+    byIssue.get(t.issue).push(t);
+  }
+  const issues = [...byIssue.entries()]
+    .sort((a, b) => Number(b[0]) - Number(a[0]))
+    .map(([issue, items]) => ({
+      issue,
+      drawn: Boolean(getDraw(issue)),
+      ...summarize(items),
+    }));
+
+  const wins = all
+    .filter((t) => t.result?.won)
+    .sort((a, b) => Number(b.issue) - Number(a.issue))
+    .slice(0, 20)
+    .map((t) => ({
+      id: t.id,
+      issue: t.issue,
+      front: t.front,
+      back: t.back,
+      append: t.append,
+      multiple: t.multiple,
+      level: t.result.level,
+      name: t.result.name,
+      amount: t.result.amount,
+      matched: t.result.matched,
+    }));
+
+  return { summary: summarize(all), issues, wins, issuesCount: issues.length };
+}
+
+function csvEscape(value) {
+  const s = String(value ?? '');
+  return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 
 /* ------------------------------ 路由 ------------------------------ */
@@ -182,18 +356,144 @@ async function apiRoute(req, res, url) {
   const { pathname, searchParams } = url;
   const method = req.method || 'GET';
 
+  /* ---------- 账号 ---------- */
+
+  if (pathname === '/api/auth/me' && method === 'GET') {
+    const auth = authOf(req);
+    return sendJson(res, 200, { ok: true, user: publicUser(auth?.user || null), auth: registrationPolicy() });
+  }
+
+  if (pathname === '/api/auth/register' && method === 'POST') {
+    const policy = registrationPolicy();
+    if (!policy.registrationOpen) return sendError(res, 403, '本实例已关闭注册，请联系管理员建号');
+    const body = await readBody(req);
+    if (policy.needsCode) {
+      const expected = meetsRequirements().registrationCode;
+      if (String(body.code || '') !== expected) return sendError(res, 403, '邀请码不正确');
+    }
+    if (findByUsername(body.username)) return sendError(res, 409, '用户名已被占用');
+    const invalid = validateCredentials(body.username, body.password);
+    if (invalid) return sendError(res, 400, invalid);
+
+    const role = store.users.length === 0 ? 'admin' : 'user';
+    const user = await createUser({ username: String(body.username).trim(), password: body.password, role });
+    const { token, expiresAt } = await createSession(user.id, { ua: req.headers['user-agent'], ip: clientIp(req) });
+    user.lastLoginAt = new Date().toISOString();
+    await saveUsers();
+    setSessionCookie(req, res, token, Math.round((expiresAt - Date.now()) / 1000));
+    return sendJson(res, 200, { ok: true, user: publicUser(user), firstUser: role === 'admin' });
+  }
+
+  if (pathname === '/api/auth/login' && method === 'POST') {
+    const body = await readBody(req);
+    const key = `${clientIp(req)}|${String(body.username || '').toLowerCase()}`;
+    const gate = checkLoginAllowed(key);
+    if (!gate.allowed) {
+      return sendError(res, 429, `尝试次数过多，请 ${Math.ceil(gate.retryAfterMs / 60000)} 分钟后再试`);
+    }
+    const user = findByUsername(body.username);
+    if (!user || !verifyPassword(body.password, user.salt, user.hash)) {
+      recordLoginFailure(key);
+      return sendError(res, 401, '用户名或密码不正确');
+    }
+    recordLoginSuccess(key);
+    user.lastLoginAt = new Date().toISOString();
+    await saveUsers();
+    const { token, expiresAt } = await createSession(user.id, { ua: req.headers['user-agent'], ip: clientIp(req) });
+    setSessionCookie(req, res, token, Math.round((expiresAt - Date.now()) / 1000));
+    return sendJson(res, 200, { ok: true, user: publicUser(user) });
+  }
+
+  if (pathname === '/api/auth/logout' && method === 'POST') {
+    const auth = authOf(req);
+    if (auth) await destroySession(auth.token);
+    clearSessionCookie(req, res);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (pathname === '/api/auth/password' && method === 'POST') {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const body = await readBody(req);
+    if (!verifyPassword(body.currentPassword, auth.user.salt, auth.user.hash)) {
+      return sendError(res, 403, '当前密码不正确');
+    }
+    const invalid = validateCredentials(auth.user.username, body.newPassword);
+    if (invalid) return sendError(res, 400, invalid);
+    await setPassword(auth.user, body.newPassword);
+    // 改密后重新签发当前会话
+    const { token, expiresAt } = await createSession(auth.user.id, { ua: req.headers['user-agent'], ip: clientIp(req) });
+    setSessionCookie(req, res, token, Math.round((expiresAt - Date.now()) / 1000));
+    return sendJson(res, 200, { ok: true });
+  }
+
+  /* ---------- 管理员 ---------- */
+
+  if (pathname === '/api/admin/users' && method === 'GET') {
+    const auth = requireAdmin(req, res);
+    if (!auth) return;
+    const rows = store.users.map((u) => ({
+      ...publicUser(u),
+      tickets: store.tickets.filter((t) => t.userId === u.id).length,
+      isMe: u.id === auth.user.id,
+    }));
+    return sendJson(res, 200, { ok: true, users: rows });
+  }
+
+  if (pathname.startsWith('/api/admin/users/') && method === 'POST') {
+    const auth = requireAdmin(req, res);
+    if (!auth) return;
+    const [, , , , id, action] = pathname.split('/');
+    const target = findById(id);
+    if (!target) return sendError(res, 404, '用户不存在');
+
+    if (action === 'reset') {
+      const body = await readBody(req);
+      const password = String(body.password || '').trim() || crypto.randomBytes(6).toString('base64url').slice(0, 10);
+      const invalid = validateCredentials(target.username, password);
+      if (invalid) return sendError(res, 400, invalid);
+      await setPassword(target, password);
+      return sendJson(res, 200, { ok: true, password });
+    }
+    if (action === 'role') {
+      const body = await readBody(req);
+      const role = body.role === 'admin' ? 'admin' : 'user';
+      if (target.id === auth.user.id && role !== 'admin') return sendError(res, 400, '不能取消自己的管理员身份');
+      target.role = role;
+      await saveUsers();
+      return sendJson(res, 200, { ok: true, user: publicUser(target) });
+    }
+    return sendError(res, 404, '接口不存在');
+  }
+
+  if (pathname.startsWith('/api/admin/users/') && method === 'DELETE') {
+    const auth = requireAdmin(req, res);
+    if (!auth) return;
+    const id = pathname.split('/')[4];
+    if (id === auth.user.id) return sendError(res, 400, '不能删除自己');
+    const target = findById(id);
+    if (!target) return sendError(res, 404, '用户不存在');
+    const admins = store.users.filter((u) => u.role === 'admin');
+    if (target.role === 'admin' && admins.length <= 1) return sendError(res, 400, '至少保留一个管理员');
+    await deleteUser(id);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  /* ---------- 公共只读 ---------- */
+
   if (pathname === '/api/health') {
     return sendJson(res, 200, {
       ok: true,
       version: APP_VERSION,
       draws: store.draws.length,
+      users: store.users.length,
       latest: latestDraw()?.i ?? null,
       lastSyncAt: store.meta.lastSyncAt,
       dataDir: DATA_DIR,
     });
   }
 
-  if (pathname === '/api/overview') return sendJson(res, 200, overview());
+  if (pathname === '/api/overview') return sendJson(res, 200, overview(req));
 
   if (pathname === '/api/draws' && method === 'GET') {
     const limit = Math.min(500, Math.max(1, Number(searchParams.get('limit')) || 30));
@@ -217,8 +517,7 @@ async function apiRoute(req, res, url) {
   if (pathname === '/api/stats' && method === 'GET') {
     const windowParam = searchParams.get('window');
     const windowSize = windowParam === 'all' ? 0 : Math.max(10, Math.min(store.draws.length, Number(windowParam) || 100));
-    const stats = computeStats(store.draws, windowSize);
-    return sendJson(res, 200, { ok: true, stats });
+    return sendJson(res, 200, { ok: true, stats: computeStats(store.draws, windowSize) });
   }
 
   if (pathname === '/api/rules' && method === 'GET') {
@@ -242,104 +541,8 @@ async function apiRoute(req, res, url) {
     });
   }
 
-  if (pathname === '/api/members' && method === 'GET') {
-    return sendJson(res, 200, { ok: true, members: memberList() });
-  }
-
-  if (pathname === '/api/members' && method === 'POST') {
-    if (!requirePin(req)) return sendError(res, 401, '需要访问 PIN');
-    const body = await readBody(req);
-    const name = String(body.name || '').trim().slice(0, 16);
-    if (!name) return sendError(res, 400, '成员名称不能为空');
-    const exists = store.settings.members.some((m) => (typeof m === 'string' ? m : m.name) === name);
-    if (!exists) {
-      store.settings.members.push({ name, createdAt: new Date().toISOString() });
-      await saveSettings();
-    }
-    return sendJson(res, 200, { ok: true, members: memberList() });
-  }
-
-  if (pathname.startsWith('/api/members/') && method === 'DELETE') {
-    if (!requirePin(req)) return sendError(res, 401, '需要访问 PIN');
-    const name = decodeURIComponent(pathname.split('/')[3] || '');
-    store.settings.members = store.settings.members.filter((m) => (typeof m === 'string' ? m : m.name) !== name);
-    store.tickets = store.tickets.filter((t) => t.member !== name);
-    await Promise.all([saveSettings(), saveTickets()]);
-    return sendJson(res, 200, { ok: true, members: memberList() });
-  }
-
-  if (pathname === '/api/tickets' && method === 'GET') {
-    const member = searchParams.get('member');
-    const issueFilter = searchParams.get('issue');
-    let list = store.tickets.filter((t) => !member || t.member === member);
-    if (issueFilter && issueFilter !== 'all') list = list.filter((t) => t.issue === issueFilter);
-
-    const items = list
-      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
-      .map((t) => {
-        const cost = ticketCostOf(t);
-        const draw = t.issue ? getDraw(t.issue) : null;
-        // 每注只对照它自己买的那一期：未开奖就显示待开奖，绝不用别的期号去判「未中奖」
-        const result = draw ? evaluate({ front: t.front, back: t.back }, draw, { append: t.append, multiple: t.multiple }) : null;
-        return { ...t, cost, result, pending: !draw };
-      });
-
-    const spent = items.reduce((s, t) => s + t.cost, 0);
-    const won = items.reduce((s, t) => s + (t.result?.amount || 0), 0);
-    const pendingCount = items.filter((t) => t.pending).length;
-
-    const allIssues = [...new Set(store.tickets.filter((t) => !member || t.member === member).map((t) => t.issue).filter(Boolean))]
-      .sort((a, b) => Number(b) - Number(a))
-      .map((issue) => ({ issue, drawn: Boolean(getDraw(issue)) }));
-
-    return sendJson(res, 200, {
-      ok: true,
-      issue: issueFilter || 'all',
-      items,
-      issues: allIssues,
-      summary: { count: items.length, spent, won, net: won - spent, pending: pendingCount },
-    });
-  }
-
-  if (pathname === '/api/tickets' && method === 'POST') {
-    if (!requirePin(req)) return sendError(res, 401, '需要访问 PIN');
-    const body = await readBody(req);
-    const front = (body.front || []).map(Number).sort((a, b) => a - b);
-    const back = (body.back || []).map(Number).sort((a, b) => a - b);
-    if (front.length !== 5 || new Set(front).size !== 5 || front.some((n) => n < 1 || n > 35)) {
-      return sendError(res, 400, '前区需要 5 个 01-35 之间不重复的号码');
-    }
-    if (back.length !== 2 || new Set(back).size !== 2 || back.some((n) => n < 1 || n > 12)) {
-      return sendError(res, 400, '后区需要 2 个 01-12 之间不重复的号码');
-    }
-    const member = String(body.member || '我').trim().slice(0, 16) || '我';
-    const ticket = {
-      id: crypto.randomUUID(),
-      member,
-      front,
-      back,
-      append: !!body.append,
-      multiple: Math.max(1, Math.min(99, Number(body.multiple) || 1)),
-      issue: body.issue ? String(body.issue) : nextDrawInfo()?.issue ?? null,
-      note: String(body.note || '').slice(0, 60),
-      createdAt: new Date().toISOString(),
-    };
-    store.tickets.push(ticket);
-    if (!store.settings.members.some((m) => (typeof m === 'string' ? m : m.name) === member)) {
-      store.settings.members.push({ name: member, createdAt: new Date().toISOString() });
-    }
-    await Promise.all([saveTickets(), saveSettings()]);
-    return sendJson(res, 200, { ok: true, ticket });
-  }
-
-  if (pathname.startsWith('/api/tickets/') && method === 'DELETE') {
-    if (!requirePin(req)) return sendError(res, 401, '需要访问 PIN');
-    const id = pathname.split('/')[3];
-    const before = store.tickets.length;
-    store.tickets = store.tickets.filter((t) => t.id !== id);
-    if (store.tickets.length === before) return sendError(res, 404, '没有这条记录');
-    await saveTickets();
-    return sendJson(res, 200, { ok: true });
+  if (pathname === '/api/strategies' && method === 'GET') {
+    return sendJson(res, 200, { ok: true, strategies: STRATEGIES, filters: DEFAULT_FILTERS });
   }
 
   if (pathname === '/api/generate' && method === 'POST') {
@@ -381,21 +584,129 @@ async function apiRoute(req, res, url) {
       backDan: (body.backDan || []).map(Number),
       backTuo: (body.backTuo || []).map(Number),
     });
-    const cost = combo.valid
-      ? ticketCost({ count: combo.count, append: !!body.append, multiple: body.multiple || 1 })
-      : null;
+    const cost = combo.valid ? ticketCost({ count: combo.count, append: !!body.append, multiple: body.multiple || 1 }) : null;
     return sendJson(res, 200, { ok: true, ...combo, cost });
   }
 
+  /* ---------- 我的号码（需登录） ---------- */
+
+  if (pathname === '/api/tickets' && method === 'GET') {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const issueFilter = searchParams.get('issue') || 'all';
+    const items = userTicketList(auth.user.id, issueFilter);
+    return sendJson(res, 200, {
+      ok: true,
+      issue: issueFilter,
+      items,
+      issues: issueOptions(auth.user.id),
+      summary: summarize(items),
+    });
+  }
+
+  if (pathname === '/api/tickets' && method === 'POST') {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const body = await readBody(req);
+    const front = (body.front || []).map(Number).sort((a, b) => a - b);
+    const back = (body.back || []).map(Number).sort((a, b) => a - b);
+    if (front.length !== 5 || new Set(front).size !== 5 || front.some((n) => n < 1 || n > 35)) {
+      return sendError(res, 400, '前区需要 5 个 01-35 之间不重复的号码');
+    }
+    if (back.length !== 2 || new Set(back).size !== 2 || back.some((n) => n < 1 || n > 12)) {
+      return sendError(res, 400, '后区需要 2 个 01-12 之间不重复的号码');
+    }
+    const duplicate = store.tickets.find(
+      (t) =>
+        t.userId === auth.user.id &&
+        t.issue === (body.issue ? String(body.issue) : nextDrawInfo()?.issue ?? null) &&
+        t.front.join() === front.join() &&
+        t.back.join() === back.join()
+    );
+    if (duplicate) return sendError(res, 409, '这一期已经保存过这注号码了');
+
+    const ticket = {
+      id: crypto.randomUUID(),
+      userId: auth.user.id,
+      front,
+      back,
+      append: !!body.append,
+      multiple: Math.max(1, Math.min(99, Number(body.multiple) || 1)),
+      issue: body.issue ? String(body.issue) : nextDrawInfo()?.issue ?? null,
+      note: String(body.note || '').slice(0, 60),
+      createdAt: new Date().toISOString(),
+    };
+    store.tickets.push(ticket);
+    await saveTickets();
+    return sendJson(res, 200, { ok: true, ticket });
+  }
+
+  if (pathname.startsWith('/api/tickets/') && method === 'DELETE') {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const id = pathname.split('/')[3];
+    const target = store.tickets.find((t) => t.id === id);
+    if (!target) return sendError(res, 404, '没有这条记录');
+    if (target.userId !== auth.user.id && !isAdmin(auth.user)) return sendError(res, 403, '不能删除别人的号码');
+    store.tickets = store.tickets.filter((t) => t.id !== id);
+    await saveTickets();
+    return sendJson(res, 200, { ok: true });
+  }
+
+  /* ---------- 个人统计 / 导出 ---------- */
+
+  if (pathname === '/api/me/summary' && method === 'GET') {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    return sendJson(res, 200, { ok: true, ...meSummary(auth.user.id) });
+  }
+
+  if (pathname === '/api/me/export.csv' && method === 'GET') {
+    const auth = authOf(req);
+    if (!auth) return sendError(res, 401, '请先登录');
+    const items = userTicketList(auth.user.id, 'all').reverse();
+    const head = ['期号', '开奖日期', '前区', '后区', '追加', '倍数', '投入(元)', '命中', '奖级', '中奖(元)'];
+    const lines = [head.join(',')];
+    for (const t of items) {
+      const draw = t.issue ? getDraw(t.issue) : null;
+      lines.push(
+        [
+          t.issue || '',
+          draw?.d || '',
+          t.front.map((n) => String(n).padStart(2, '0')).join(' '),
+          t.back.map((n) => String(n).padStart(2, '0')).join(' '),
+          t.append ? '是' : '否',
+          t.multiple,
+          t.cost,
+          t.result ? `${t.result.frontHit}+${t.result.backHit}` : '待开奖',
+          t.result?.name || '',
+          t.result?.amount ?? '',
+        ]
+          .map(csvEscape)
+          .join(',')
+      );
+    }
+    const body = Buffer.from(`\ufeff${lines.join('\r\n')}`, 'utf8');
+    // HTTP 头必须是 ASCII：中文用户名走 RFC 5987 的 filename*
+    const asciiName = `superlotto-${auth.user.username.replace(/[^\w.-]/g, '_')}.csv`;
+    const utf8Name = encodeURIComponent(`大乐透-${auth.user.username}.csv`);
+    res.writeHead(200, {
+      'content-type': 'text/csv; charset=utf-8',
+      'content-disposition': `attachment; filename="${asciiName}"; filename*=UTF-8''${utf8Name}`,
+      'content-length': body.length,
+      'cache-control': 'no-store',
+    });
+    return res.end(body);
+  }
+
+  /* ---------- 同步（管理员） ---------- */
+
   if (pathname === '/api/sync' && method === 'POST') {
-    if (!requirePin(req)) return sendError(res, 401, '需要访问 PIN');
+    const auth = requireAdmin(req, res);
+    if (!auth) return;
     const body = await readBody(req).catch(() => ({}));
     const result = body.full ? await syncAll() : await syncLatest({ pageSize: 60 });
     return sendJson(res, 200, { ok: result.ok, ...result, total: store.draws.length });
-  }
-
-  if (pathname === '/api/strategies' && method === 'GET') {
-    return sendJson(res, 200, { ok: true, strategies: STRATEGIES, filters: DEFAULT_FILTERS });
   }
 
   return sendError(res, 404, '接口不存在');
@@ -416,11 +727,7 @@ async function serveStatic(req, res, pathname) {
     info = await stat(filePath);
     if (info.isDirectory()) throw new Error('dir');
   } catch {
-    // SPA 回退
-    if (!path.extname(rel)) {
-      const fallback = path.join(PUBLIC_DIR, 'index.html');
-      return serveStatic(req, res, '/index.html');
-    }
+    if (!path.extname(rel)) return serveStatic(req, res, '/index.html');
     return sendError(res, 404, '文件不存在');
   }
 
@@ -432,8 +739,6 @@ async function serveStatic(req, res, pathname) {
     return res.end();
   }
 
-  // 代码文件一律走协商缓存（ETag），避免升级后浏览器拿着旧脚本跑；
-  // 图标等静态图片可以长缓存。
   const immutable = ['.png', '.svg', '.ico', '.woff2'].includes(ext);
   const headers = {
     'content-type': type,
@@ -482,21 +787,17 @@ const server = http.createServer(async (req, res) => {
 });
 
 await initStore();
+pruneSessions();
 
 server.listen(PORT, HOST, () => {
   console.log(`超级大乐透选号台 v${APP_VERSION}`);
   console.log(`  监听 http://${HOST}:${PORT}`);
   console.log(`  数据目录 ${DATA_DIR}（${store.draws.length} 期开奖记录${store.meta.seeded ? '，已从内置种子初始化' : ''}）`);
-  console.log(`  最新一期 ${latestDraw()?.i ?? '无'}${ACCESS_PIN ? '，写操作需要 PIN' : ''}`);
+  console.log(`  最新一期 ${latestDraw()?.i ?? '无'} · 账号 ${store.users.length} 个`);
 });
 
-/** 只在本地数据缺失或明显不完整时全量回补；日常靠 syncLatest 增量 */
-function shouldBackfill() {
-  return store.draws.length < 500;
-}
-
 async function bootSync() {
-  if (shouldBackfill()) {
+  if (store.draws.length < 500) {
     console.log('[sync] 首次回补历史数据…');
     const result = await syncAll();
     console.log('[sync] 历史回补', result.ok ? `完成，新增 ${result.added} 期` : `失败：${result.error}`);

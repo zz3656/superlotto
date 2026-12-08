@@ -1,20 +1,11 @@
-// 后端 API 客户端。PIN 存在 localStorage，随写请求发送。
+// 后端 API 客户端。会话靠 HttpOnly Cookie，前端不接触令牌。
 
-const state = {
-  pin: localStorage.getItem('sl-pin') || '',
-};
-
-export function getPin() {
-  return state.pin;
+let onUnauthorized = null;
+export function setUnauthorizedHandler(fn) {
+  onUnauthorized = fn;
 }
 
-export function setPin(pin) {
-  state.pin = pin || '';
-  if (pin) localStorage.setItem('sl-pin', pin);
-  else localStorage.removeItem('sl-pin');
-}
-
-async function request(path, { method = 'GET', body, params } = {}) {
+async function request(path, { method = 'GET', body, params, raw = false } = {}) {
   const url = new URL(path, location.origin);
   if (params) {
     for (const [k, v] of Object.entries(params)) {
@@ -23,14 +14,16 @@ async function request(path, { method = 'GET', body, params } = {}) {
   }
   const headers = {};
   if (body !== undefined) headers['content-type'] = 'application/json';
-  if (state.pin) headers['x-access-pin'] = state.pin;
 
   const res = await fetch(url, {
     method,
     headers,
     body: body === undefined ? undefined : JSON.stringify(body),
+    credentials: 'same-origin',
     cache: 'no-store',
   });
+
+  if (raw) return res;
 
   let payload = null;
   try {
@@ -40,28 +33,46 @@ async function request(path, { method = 'GET', body, params } = {}) {
   }
 
   if (!res.ok || !payload || payload.ok === false) {
-    const message = payload?.error || `请求失败（${res.status}）`;
-    const error = new Error(message);
+    const error = new Error(payload?.error || `请求失败（${res.status}）`);
     error.status = res.status;
+    error.needLogin = Boolean(payload?.needLogin) || res.status === 401;
+    if (error.needLogin && onUnauthorized) onUnauthorized(error);
     throw error;
   }
   return payload;
 }
 
 export const api = {
+  /* 公共 */
   overview: () => request('/api/overview'),
   draws: (params) => request('/api/draws', { params }),
   draw: (issue) => request(`/api/draws/${encodeURIComponent(issue)}`),
   stats: (window) => request('/api/stats', { params: { window } }),
   rules: (issue) => request('/api/rules', { params: { issue } }),
-  members: () => request('/api/members'),
-  addMember: (name) => request('/api/members', { method: 'POST', body: { name } }),
-  removeMember: (name) => request(`/api/members/${encodeURIComponent(name)}`, { method: 'DELETE' }),
-  tickets: (params) => request('/api/tickets', { params }),
-  saveTicket: (ticket) => request('/api/tickets', { method: 'POST', body: ticket }),
-  deleteTicket: (id) => request(`/api/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   generate: (body) => request('/api/generate', { method: 'POST', body }),
   evaluate: (body) => request('/api/evaluate', { method: 'POST', body }),
   combos: (body) => request('/api/tools/combos', { method: 'POST', body }),
   sync: (full = false) => request('/api/sync', { method: 'POST', body: { full } }),
+
+  /* 账号 */
+  authMe: () => request('/api/auth/me'),
+  login: (username, password) => request('/api/auth/login', { method: 'POST', body: { username, password } }),
+  register: (username, password, code) =>
+    request('/api/auth/register', { method: 'POST', body: { username, password, code } }),
+  logout: () => request('/api/auth/logout', { method: 'POST' }),
+  changePassword: (currentPassword, newPassword) =>
+    request('/api/auth/password', { method: 'POST', body: { currentPassword, newPassword } }),
+
+  /* 我的号码 */
+  tickets: (params) => request('/api/tickets', { params }),
+  saveTicket: (ticket) => request('/api/tickets', { method: 'POST', body: ticket }),
+  deleteTicket: (id) => request(`/api/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  mySummary: () => request('/api/me/summary'),
+  exportUrl: () => new URL('/api/me/export.csv', location.origin).toString(),
+
+  /* 管理员 */
+  adminUsers: () => request('/api/admin/users'),
+  adminReset: (id, password) => request(`/api/admin/users/${id}/reset`, { method: 'POST', body: { password } }),
+  adminRole: (id, role) => request(`/api/admin/users/${id}/role`, { method: 'POST', body: { role } }),
+  adminDelete: (id) => request(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };

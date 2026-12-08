@@ -8,9 +8,10 @@ services:
       - "${APP_PORT:-8080}:8080"
     environment:
       TZ: Asia/Shanghai
-      # 设置后，写入类操作（保存号码/成员/手动同步）需要先输入该 PIN；
-      # 留空表示完全开放。挂到公网穿透域名时建议设置。
-      ACCESS_PIN: "${ACCESS_PIN:-}"
+      # 是否允许自助注册（false 时只能由管理员建号）
+      REGISTRATION_OPEN: "${REGISTRATION_OPEN:-true}"
+      # 非空时注册需要填这个邀请码；挂公网时建议设置
+      REGISTRATION_CODE: "${REGISTRATION_CODE:-}"
       # 自动同步官方开奖结果的间隔（分钟），0 表示只在启动时同步
       SYNC_INTERVAL_MIN: "${SYNC_INTERVAL_MIN:-15}"
     volumes:

@@ -590,32 +590,41 @@ export async function render(ctx) {
   });
 
   async function saveOne(front, back) {
+    if (!ctx.requireLogin('#/pick')) return false;
     const issue = overview.nextDraw?.issue || overview.latest?.issue || null;
     await ctx.api.saveTicket({
-      member: ctx.state.member,
       front,
       back,
       append: pref.append,
       multiple: pref.multiple,
       issue,
     });
-    await ctx.loadOverview(true);
-    ctx.toast(`已保存到「${ctx.state.member}」的号码`);
+    return true;
   }
 
   ctx.register('save-ticket', async (data) => {
     const front = data.front.split(',').map(Number);
     const back = data.back.split(',').map(Number);
-    await saveOne(front, back);
+    const ok = await saveOne(front, back);
+    if (ok) ctx.toast(`已保存到「${ctx.state.user.username}」的号码本`);
   });
 
   ctx.register('save-all', async (data, target) => {
     if (!results?.tickets?.length) return;
+    if (!ctx.requireLogin('#/pick')) return;
     target.disabled = true;
     target.textContent = '保存中…';
+    let saved = 0;
     try {
-      for (const t of results.tickets) await saveOne(t.front, t.back);
-      ctx.toast(`已保存 ${results.tickets.length} 注`);
+      for (const t of results.tickets) {
+        try {
+          if (await saveOne(t.front, t.back)) saved += 1;
+        } catch (err) {
+          if (err.needLogin) throw err;
+          ctx.toast(err.message);
+        }
+      }
+      ctx.toast(`已保存 ${saved} 注到「${ctx.state.user.username}」`);
     } finally {
       target.disabled = false;
       target.textContent = '全部保存';
