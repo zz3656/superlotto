@@ -348,6 +348,7 @@ export async function render(ctx) {
           ${seg('comboFrontMode', [{ value: 'tuo', label: '拖码' }, { value: 'dan', label: '胆码' }], pref.comboFrontMode)}
         </div>
         ${numGrid('frontCombo', 35, {
+          extraClass: 'combo',
           stateFn: (n) => (pref.comboFrontDan.includes(n) ? 'dan' : pref.comboFrontTuo.includes(n) ? 'picked' : ''),
         })}
         <div class="cluster" style="gap:6px" data-ref="front-tags">${comboTags('front')}</div>
@@ -362,6 +363,7 @@ export async function render(ctx) {
           ${seg('comboBackMode', [{ value: 'tuo', label: '拖码' }, { value: 'dan', label: '胆码' }], pref.comboBackMode)}
         </div>
         ${numGrid('backCombo', 12, {
+          extraClass: 'combo',
           stateFn: (n) => (pref.comboBackDan.includes(n) ? 'dan' : pref.comboBackTuo.includes(n) ? 'picked' : ''),
         })}
         <div class="cluster" style="gap:6px" data-ref="back-tags">${comboTags('back')}</div>

@@ -8,7 +8,7 @@ import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 
 import { initStore, store, latestDraw, recentDraws, getDraw, saveTickets, saveSettings, DATA_DIR } from './store.mjs';
-import { syncLatest, syncAll, needsBackfill } from './sync.mjs';
+import { syncLatest, syncAll } from './sync.mjs';
 import { computeStats, statsContext, profile } from './stats.mjs';
 import { generate, STRATEGIES, combinationCount, ticketCost, singleTicketOdds, DEFAULT_FILTERS } from './generate.mjs';
 import { evaluate, rulesForIssue, rulesSummary, currentRuleset, isHighPool, TOTAL_COMBOS } from './rules.mjs';
@@ -490,8 +490,13 @@ server.listen(PORT, HOST, () => {
   console.log(`  最新一期 ${latestDraw()?.i ?? '无'}${ACCESS_PIN ? '，写操作需要 PIN' : ''}`);
 });
 
+/** 只在本地数据缺失或明显不完整时全量回补；日常靠 syncLatest 增量 */
+function shouldBackfill() {
+  return store.draws.length < 500;
+}
+
 async function bootSync() {
-  if (!store.draws.length || needsBackfill()) {
+  if (shouldBackfill()) {
     console.log('[sync] 首次回补历史数据…');
     const result = await syncAll();
     console.log('[sync] 历史回补', result.ok ? `完成，新增 ${result.added} 期` : `失败：${result.error}`);

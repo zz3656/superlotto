@@ -448,7 +448,7 @@ main {
 
 .btn-quiet {
   color: var(--ink-2);
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 var(--sp-2);
   font-size: var(--fs-xs);
 }
@@ -462,7 +462,7 @@ main {
 }
 
 .btn-sm {
-  min-height: 36px;
+  min-height: 44px;
   padding: 0 var(--sp-3);
   font-size: var(--fs-xs);
   border-radius: var(--r-sm);
@@ -472,8 +472,8 @@ main {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border-radius: var(--r-sm);
   color: var(--ink-2);
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
@@ -809,20 +809,44 @@ main {
 .numcell[data-state='dan']::after {
   content: '胆';
   position: absolute;
-  top: -5px;
-  right: -3px;
+  top: -6px;
+  right: -4px;
   font-size: 9px;
   line-height: 1;
   padding: 2px 3px;
   border-radius: 4px;
-  background: var(--front);
-  color: oklch(1 0 0);
+  background: var(--bg);
+  color: var(--front);
+  border: 1px solid var(--line-strong);
   font-weight: 700;
 }
 
 .numcell.back[data-state='picked'] {
   background: var(--back);
   border-color: var(--back);
+}
+
+/* 复式 / 胆拖网格：拖码=墨色实心，胆码=号码色实心 + 胆标 */
+.numcell.combo[data-state='picked'] {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--on-ink);
+}
+
+.numcell.combo[data-state='dan'] {
+  background: var(--front);
+  border-color: var(--front);
+  color: oklch(1 0 0);
+  font-weight: 640;
+}
+
+.numcell.combo.back[data-state='dan'] {
+  background: var(--back);
+  border-color: var(--back);
+}
+
+.numcell.combo.back[data-state='dan']::after {
+  color: var(--back);
 }
 
 .numcell:disabled {
@@ -948,29 +972,40 @@ main {
 .switch {
   position: relative;
   width: 46px;
+  height: 44px;
+  flex: 0 0 auto;
+  border-radius: var(--r-sm);
+}
+
+.switch::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 8px;
   height: 28px;
   border-radius: var(--r-pill);
   background: var(--surface-3);
   border: 1px solid var(--line);
-  transition: background var(--dur) var(--ease);
-  flex: 0 0 auto;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease);
 }
 
 .switch::after {
   content: '';
   position: absolute;
-  top: 3px;
-  left: 3px;
+  top: 12px;
+  left: 4px;
   width: 20px;
   height: 20px;
   border-radius: var(--r-pill);
   background: var(--bg);
   box-shadow: 0 1px 2px oklch(0 0 0 / 0.2);
-  transition: transform var(--dur) var(--ease);
+  transition: transform var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 
-.switch[aria-checked='true'] {
+.switch[aria-checked='true']::before {
   background: var(--ink);
+  border-color: var(--ink);
 }
 
 .switch[aria-checked='true']::after {

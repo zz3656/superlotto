@@ -100,7 +100,4 @@ export async function syncAll({ maxPages = 40, pageSize = 100 } = {}) {
   }
 }
 
-/** 是否值得全量回补：数据条数明显少于官方总期数时 */
-export function needsBackfill(knownTotal = 2900) {
-  return store.draws.length < knownTotal - 30;
-}
+
