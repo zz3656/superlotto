@@ -12,6 +12,7 @@ const FILES = {
   settings: path.join(DATA_DIR, 'settings.json'),
   users: path.join(DATA_DIR, 'users.json'),
   sessions: path.join(DATA_DIR, 'sessions.json'),
+  predictions: path.join(DATA_DIR, 'predictions.json'),
 };
 
 const SEED_CANDIDATES = [
@@ -26,6 +27,7 @@ export const store = {
   tickets: [],
   users: [],
   sessions: [],
+  predictions: [],
   settings: {},
   meta: { lastSyncAt: null, lastSyncStatus: 'never', lastSyncError: null, seeded: false },
 };
@@ -93,6 +95,9 @@ export async function initStore() {
   store.sessions = await readJson(FILES.sessions, []);
   if (!Array.isArray(store.sessions)) store.sessions = [];
 
+  store.predictions = await readJson(FILES.predictions, []);
+  if (!Array.isArray(store.predictions)) store.predictions = [];
+
   const settings = await readJson(FILES.settings, null);
   if (settings && typeof settings === 'object') store.settings = settings;
 
@@ -146,6 +151,10 @@ export function saveSettings() {
 
 export function saveUsers() {
   return serialize(() => atomicWrite(FILES.users, JSON.stringify(store.users, null, 1)));
+}
+
+export function savePredictions() {
+  return serialize(() => atomicWrite(FILES.predictions, JSON.stringify(store.predictions, null, 0)));
 }
 
 export function saveSessions() {

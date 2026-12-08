@@ -7,6 +7,7 @@ import { h, el, esc } from './util.js';
 import * as pageHome from './pages/home.js';
 import * as pagePick from './pages/pick.js';
 import * as pageStats from './pages/stats.js';
+import * as pagePredict from './pages/predict.js';
 import * as pageMine from './pages/mine.js';
 import * as pageRules from './pages/rules.js';
 import * as pageDraw from './pages/draw.js';
@@ -16,6 +17,7 @@ const PAGES = {
   home: pageHome,
   pick: pagePick,
   stats: pageStats,
+  predict: pagePredict,
   mine: pageMine,
   rules: pageRules,
   draw: pageDraw,
@@ -26,6 +28,7 @@ const ROUTES = [
   { re: /^\/?$/, page: 'home', name: 'home' },
   { re: /^\/home$/, page: 'home', name: 'home' },
   { re: /^\/pick$/, page: 'pick', name: 'pick' },
+  { re: /^\/predict$/, page: 'predict', name: 'predict' },
   { re: /^\/stats$/, page: 'stats', name: 'stats' },
   { re: /^\/mine$/, page: 'mine', name: 'mine' },
   { re: /^\/rules$/, page: 'rules', name: 'rules' },

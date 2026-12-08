@@ -43,7 +43,7 @@ const BALANCED_PRESET = {
   maxConsecutive: 1,
 };
 
-function mulberry32(seed) {
+export function mulberry32(seed) {
   let a = seed >>> 0;
   return function rand() {
     a = (a + 0x6d2b79f5) >>> 0;

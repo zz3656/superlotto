@@ -7,12 +7,13 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 
-import { initStore, store, latestDraw, recentDraws, getDraw, saveTickets, saveUsers, saveSessions, DATA_DIR } from './store.mjs';
+import { initStore, store, latestDraw, recentDraws, getDraw, saveTickets, saveUsers, saveSessions, savePredictions, DATA_DIR } from './store.mjs';
 import { syncLatest, syncAll } from './sync.mjs';
 import { cstNow, ymd as ymdOfCst, syncPlan, nextDrawMoment } from './schedule.mjs';
 import { computeStats, statsContext, profile } from './stats.mjs';
 import { generate, STRATEGIES, combinationCount, ticketCost, singleTicketOdds, DEFAULT_FILTERS } from './generate.mjs';
-import { evaluate, rulesForIssue, rulesSummary, currentRuleset, isHighPool, TOTAL_COMBOS } from './rules.mjs';
+import { predictIssue, baselineTickets, MODEL, MODEL_LABEL } from './predict.mjs';
+import { evaluate, rulesForIssue, rulesSummary, currentRuleset, isHighPool, levelProbabilities, TOTAL_COMBOS } from './rules.mjs';
 import {
   createUser,
   findByUsername,
@@ -286,6 +287,109 @@ function overview(req) {
     auth: registrationPolicy(),
     odds: singleTicketOdds(),
     totalCombos: TOTAL_COMBOS,
+  };
+}
+
+/* ------------------------------ 预测 ------------------------------ */
+
+const PREDICTION_COST = 2; // 每期一注，2 元
+
+function predictionView(p) {
+  const draw = getDraw(p.issue);
+  const result = draw
+    ? evaluate({ front: p.front, back: p.back }, draw, { append: false, multiple: 1 })
+    : null;
+  return {
+    ...p,
+    drawn: Boolean(draw),
+    draw: draw ? { issue: draw.i, date: draw.d, front: draw.f, back: draw.b } : null,
+    result,
+  };
+}
+
+/** 为「下一期」生成预测；同一期只生成一次，之后永不改写 */
+async function ensurePrediction() {
+  const next = nextDrawInfo();
+  if (!next) return null;
+  if (getDraw(next.issue)) return null; // 已经开奖的期不补预测，避免用事后数据
+  const existing = store.predictions.find((p) => p.issue === next.issue);
+  if (existing) return existing;
+  const ctx = statsContext(store.draws, 100);
+  if (!ctx.last) return null;
+  const pred = predictIssue({ issue: next.issue, ctx });
+  const record = { ...pred, createdAt: new Date().toISOString() };
+  store.predictions.push(record);
+  await savePredictions();
+  console.log(
+    `[predict] 第 ${next.issue} 期预测已冻结：${pred.front.map((n) => String(n).padStart(2, '0')).join(' ')} + ${pred.back
+      .map((n) => String(n).padStart(2, '0'))
+      .join(' ')}`
+  );
+  return record;
+}
+
+function predictionsPayload() {
+  const items = store.predictions
+    .slice()
+    .sort((a, b) => Number(b.issue) - Number(a.issue))
+    .map(predictionView);
+
+  const drawn = items.filter((p) => p.drawn);
+  const wins = drawn.filter((p) => p.result?.won);
+  const spent = drawn.length * PREDICTION_COST;
+  const won = wins.reduce((s, p) => s + (p.result?.amount || 0), 0);
+
+  // 随机基线：同期用纯随机生成 20 注/期，看模型是否只是噪声
+  const perIssue = 20;
+  let baselineWins = 0;
+  let baselineWon = 0;
+  for (const p of drawn) {
+    const draw = getDraw(p.issue);
+    if (!draw) continue;
+    for (const t of baselineTickets({ issue: p.issue, count: perIssue })) {
+      const r = evaluate(t, draw, {});
+      if (r.won) {
+        baselineWins += 1;
+        baselineWon += r.amount;
+      }
+    }
+  }
+  const baselineTicketsTotal = drawn.length * perIssue;
+  const theoretical = levelProbabilities(currentRuleset()).winProbability;
+
+  const byLevel = {};
+  for (const p of wins) byLevel[p.result.name] = (byLevel[p.result.name] || 0) + 1;
+
+  const next = nextDrawInfo();
+  const current = next ? store.predictions.find((p) => p.issue === next.issue) || null : null;
+
+  return {
+    ok: true,
+    model: MODEL,
+    modelLabel: MODEL_LABEL,
+    current: current ? predictionView(current) : null,
+    nextDraw: next,
+    items,
+    summary: {
+      total: items.length,
+      drawn: drawn.length,
+      wins: wins.length,
+      spent,
+      won,
+      net: won - spent,
+      winRate: drawn.length ? wins.length / drawn.length : 0,
+      theoretical,
+      byLevel,
+    },
+    baseline: {
+      perIssue,
+      tickets: baselineTicketsTotal,
+      wins: baselineWins,
+      won: baselineWon,
+      winRate: baselineTicketsTotal ? baselineWins / baselineTicketsTotal : 0,
+    },
+    disclaimer:
+      '每期开奖相互独立，模型无法改变中奖概率。这里是「先冻结预测、开奖后核对」的记录实验，随机基线用来判断结果是否只是噪声。',
   };
 }
 
@@ -647,6 +751,18 @@ async function apiRoute(req, res, url) {
     return sendJson(res, 200, { ok: true, ...combo, cost });
   }
 
+  /* ---------- 预测 ---------- */
+
+  if (pathname === '/api/predictions' && method === 'GET') {
+    await ensurePrediction();
+    return sendJson(res, 200, predictionsPayload());
+  }
+
+  if (pathname === '/api/predictions/run' && method === 'POST') {
+    const created = await ensurePrediction();
+    return sendJson(res, 200, { ok: true, created: Boolean(created), ...predictionsPayload() });
+  }
+
   /* ---------- 我的号码（需登录） ---------- */
 
   if (pathname === '/api/tickets' && method === 'GET') {
@@ -867,6 +983,7 @@ async function bootSync() {
 }
 
 bootSync()
+  .then(() => ensurePrediction())
   .catch((err) => console.warn('[sync] 启动同步异常：', err.message))
   .finally(() => {
     if (!SYNC_ENABLED) return;
@@ -918,6 +1035,7 @@ async function runSyncTick() {
     if (res.ok) {
       syncState.failures = 0;
       if (res.added) console.log(`[sync] 新增 ${res.added} 期，最新 ${res.latest}`);
+      if (res.added) await ensurePrediction().catch(() => {});
     } else {
       syncState.failures += 1;
       console.warn('[sync] 同步失败：', res.error);

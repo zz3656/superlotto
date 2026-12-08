@@ -54,6 +54,10 @@ export const api = {
   combos: (body) => request('/api/tools/combos', { method: 'POST', body }),
   sync: (full = false) => request('/api/sync', { method: 'POST', body: { full } }),
 
+  /* 预测 */
+  predictions: () => request('/api/predictions'),
+  runPrediction: () => request('/api/predictions/run', { method: 'POST' }),
+
   /* 账号 */
   authMe: () => request('/api/auth/me'),
   login: (username, password) => request('/api/auth/login', { method: 'POST', body: { username, password } }),
