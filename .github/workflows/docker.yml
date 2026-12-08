@@ -107,6 +107,7 @@ jobs:
 
       - name: Docker metadata
         id: meta
+        if: steps.creds.outputs.ready == 'true'
         uses: docker/metadata-action@v6
         with:
           images: ${{ secrets.DOCKERHUB_USERNAME }}/${{ env.IMAGE_NAME }}
@@ -120,14 +121,26 @@ jobs:
             org.opencontainers.image.description=自托管的大乐透工具：官方开奖数据、规则引擎验票、统计与选号
             org.opencontainers.image.licenses=MIT
 
-      - name: Build and push
+      - name: Build and push (已配置 Docker Hub)
+        if: steps.creds.outputs.ready == 'true'
         uses: docker/build-push-action@v7
         with:
           context: .
           platforms: linux/amd64,linux/arm64
-          push: ${{ steps.creds.outputs.ready == 'true' }}
+          push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build only (未配置 Docker Hub，仅校验多架构可构建)
+        if: steps.creds.outputs.ready != 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: false
+          tags: superlotto:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -135,8 +148,12 @@ jobs:
         run: |
           {
             echo "### 镜像"
-            echo '```'
-            echo "${{ steps.meta.outputs.tags }}"
-            echo '```'
-            echo "推送：${{ steps.creds.outputs.ready }}"
+            if [ "${{ steps.creds.outputs.ready }}" = "true" ]; then
+              echo '```'
+              echo "${{ steps.meta.outputs.tags }}"
+              echo '```'
+              echo "已推送到 Docker Hub。"
+            else
+              echo "未配置 DOCKERHUB_USERNAME / DOCKERHUB_TOKEN，本次只校验了 linux/amd64 + linux/arm64 可构建，没有推送。"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
