@@ -1,0 +1,17 @@
+{
+  "name": "superlotto",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "超级大乐透选号台 — 官方开奖数据、规则引擎、统计与选号，单容器自托管",
+  "engines": {
+    "node": ">=20.11"
+  },
+  "scripts": {
+    "start": "node server/index.mjs",
+    "dev": "node --watch server/index.mjs",
+    "test": "node --test test/",
+    "seed": "node scripts/build-seed.mjs"
+  },
+  "license": "MIT"
+}

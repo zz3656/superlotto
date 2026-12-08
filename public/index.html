@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>大乐透选号台</title>
+    <meta name="description" content="超级大乐透官方开奖数据、规则引擎、统计与选号。自托管，不承诺中奖。" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141a20" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="选号台" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <link rel="stylesheet" href="/css/app.css" />
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('sl-theme') || 'auto';
+          var dark = t === 'auto' ? matchMedia('(prefers-color-scheme: dark)').matches : t === 'dark';
+          document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+          if (localStorage.getItem('sl-size') === 'lg') document.documentElement.dataset.size = 'lg';
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div class="app">
+      <header class="topbar">
+        <div style="flex: 1; min-width: 0">
+          <div class="topbar-title" id="page-title">大乐透选号台</div>
+          <span class="topbar-sub" id="page-sub"></span>
+        </div>
+        <button class="icon-btn" data-global="theme" aria-label="切换主题" title="切换主题">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+          </svg>
+        </button>
+        <button class="icon-btn" data-global="size" aria-label="切换字号" title="大字模式">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
+            <path d="M4 19V7h6M4 19h12M10 19V9h10" />
+          </svg>
+        </button>
+      </header>
+
+      <main id="view" aria-live="polite">
+        <div class="stack" style="gap: 12px; padding-top: 24px">
+          <div class="skeleton" style="width: 40%"></div>
+          <div class="skeleton" style="width: 100%; height: 96px"></div>
+          <div class="skeleton" style="width: 70%"></div>
+        </div>
+      </main>
+
+      <nav class="tabbar" id="tabbar" aria-label="主导航">
+        <a class="tab" href="#/home" data-tab="home" aria-current="page">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="3.2" />
+          </svg>
+          <span>开奖</span>
+        </a>
+        <a class="tab" href="#/pick" data-tab="pick">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
+            <rect x="3.5" y="3.5" width="7" height="7" rx="2" />
+            <rect x="13.5" y="3.5" width="7" height="7" rx="2" />
+            <rect x="3.5" y="13.5" width="7" height="7" rx="2" />
+            <rect x="13.5" y="13.5" width="7" height="7" rx="2" />
+          </svg>
+          <span>选号</span>
+        </a>
+        <a class="tab" href="#/stats" data-tab="stats">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
+            <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+          </svg>
+          <span>统计</span>
+        </a>
+        <a class="tab" href="#/mine" data-tab="mine">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
+            <circle cx="12" cy="8" r="3.6" />
+            <path d="M4.5 20a7.5 7.5 0 0 1 15 0" />
+          </svg>
+          <span>我的</span>
+        </a>
+        <a class="tab" href="#/rules" data-tab="rules">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
+            <path d="M6 3.5h9l4 4V20a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z" />
+            <path d="M14.5 3.5V8h4.5M8.5 12h7M8.5 16h4.5" />
+          </svg>
+          <span>规则</span>
+        </a>
+      </nav>
+    </div>
+
+    <div class="toast" id="toast" role="status"></div>
+
+    <script type="module" src="/js/app.js"></script>
+    <script>
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('/sw.js').catch(function () {});
+        });
+      }
+    </script>
+  </body>
+</html>

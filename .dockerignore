@@ -1,0 +1,12 @@
+.git
+.gitignore
+node_modules
+data/draws.json
+data/tickets.json
+data/settings.json
+*.log
+.DS_Store
+test
+README.md
+PRODUCT.md
+DESIGN.md

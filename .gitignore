@@ -1,0 +1,8 @@
+node_modules/
+data/draws.json
+data/tickets.json
+data/settings.json
+data/*.tmp
+.DS_Store
+*.log
+.env
