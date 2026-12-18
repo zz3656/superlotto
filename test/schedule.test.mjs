@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { cstNow, ymd, lastDrawMoment, nextDrawMoment, syncPlan } from '../server/schedule.mjs';
+import { cstNow, ymd, lastDrawMoment, nextDrawMoment, syncPlan, nextDrawInfo } from '../server/schedule.mjs';
 
 // 统一用「已偏移到东八区」的 Date 表述北京时间
 const cst = (y, m, d, hh = 0, mm = 0) => new Date(Date.UTC(y, m - 1, d, hh, mm));
@@ -85,4 +85,47 @@ test('自定义节拍与窗口参数生效', () => {
 test('一期都没同步过时，开奖后也会进入快速轮询', () => {
   const plan = syncPlan({ now: cst(2026, 12, 9, 21, 27), latestDrawDate: null });
   assert.equal(plan.mode, 'fast');
+});
+
+test('下一期信息：开奖前、开奖等待中、开奖同步后', () => {
+  const latestMon = { i: '26141', d: '2026-12-07' };
+  // 周三 20:00：还没到停售/开奖，下一期就是当天 26142
+  const before = nextDrawInfo({ now: cst(2026, 12, 9, 20, 0), latest: latestMon });
+  assert.equal(before.issue, '26142');
+  assert.equal(before.date, '2026-12-09');
+  assert.equal(before.weekday, '周三');
+  assert.equal(before.saleOpen, true);
+  assert.equal(before.pending, false);
+
+  // 周三 21:10：已停售但未开奖
+  const closed = nextDrawInfo({ now: cst(2026, 12, 9, 21, 10), latest: latestMon });
+  assert.equal(closed.issue, '26142');
+  assert.equal(closed.date, '2026-12-09');
+  assert.equal(closed.saleOpen, false);
+
+  // 周三 21:30：已过开奖时间但官方结果还没入库，应显示正在等待的 26142，而不是把 26142 挂到周六
+  const waiting = nextDrawInfo({ now: cst(2026, 12, 9, 21, 30), latest: latestMon });
+  assert.equal(waiting.issue, '26142');
+  assert.equal(waiting.date, '2026-12-09');
+  assert.equal(waiting.pending, true);
+  assert.equal(waiting.saleOpen, false);
+  assert.ok(waiting.minutesUntilDraw <= 0);
+
+  // 结果入库后：下一期才推进到周六 26143
+  const synced = nextDrawInfo({
+    now: cst(2026, 12, 9, 22, 0),
+    latest: { i: '26142', d: '2026-12-09' },
+  });
+  assert.equal(synced.issue, '26143');
+  assert.equal(synced.date, '2026-12-12');
+  assert.equal(synced.pending, false);
+});
+
+test('下一期信息：跨年重新从 001 编号', () => {
+  const info = nextDrawInfo({
+    now: cst(2026, 12, 31, 10, 0),
+    latest: { i: '26152', d: '2026-12-30' },
+  });
+  assert.equal(info.date, '2027-01-02');
+  assert.equal(info.issue, '27001');
 });

@@ -119,7 +119,7 @@ function nextBlock(overview) {
           <span style="font-weight:650" class="num">第 ${next.issue} 期</span>
           <span class="faint">${next.weekday} ${shortDate(next.date)} ${next.drawAt} 开奖</span>
         </div>
-        ${next.saleOpen ? badge('可投注', 'good') : badge('已停售')}
+        ${next.pending ? badge('开奖中', 'warn') : next.saleOpen ? badge('可投注', 'good') : badge('已停售')}
       </div>
       <div class="cluster" style="gap:8px; font-size:var(--fs-sm); color:var(--ink-2)">
         <span class="num">${countdownText(next)}</span>
@@ -151,6 +151,52 @@ function recentBlock(items) {
       )}
     </div>`,
     { flush: true }
+  );
+}
+
+function parseQuickNumbers(input) {
+  const text = String(input || '').trim();
+  if (!text) return { error: '请输入一注号码' };
+  const groups = text.split(/[+＋|｜]/).map((part) => (part.match(/\d+/g) || []).map(Number));
+  let front;
+  let back;
+  if (groups.length === 2) {
+    [front, back] = groups;
+  } else if (groups.length === 1 && groups[0].length === 7) {
+    front = groups[0].slice(0, 5);
+    back = groups[0].slice(5);
+  } else {
+    return { error: '格式应为前区 5 个号 + 后区 2 个号，例如 01 02 03 04 05 + 06 07' };
+  }
+  if (front.length !== 5 || new Set(front).size !== 5 || front.some((n) => n < 1 || n > 35)) {
+    return { error: '前区需要 5 个 01–35 之间不重复的号码' };
+  }
+  if (back.length !== 2 || new Set(back).size !== 2 || back.some((n) => n < 1 || n > 12)) {
+    return { error: '后区需要 2 个 01–12 之间不重复的号码' };
+  }
+  return { front: front.sort((a, b) => a - b), back: back.sort((a, b) => a - b) };
+}
+
+function quickCheckBlock(overview) {
+  const draw = overview.latest;
+  if (!draw) return '';
+  return panel(
+    h`<div class="stack-sm">
+      <div class="spread">
+        <span style="font-weight:650">快捷验票</span>
+        <span class="faint" style="font-size:var(--fs-xs)">对照第 ${draw.issue} 期开奖号码</span>
+      </div>
+      <p class="faint" style="font-size:var(--fs-xs); margin:0">
+        输入或粘贴一注号码（如 01 02 03 04 05 + 06 07），立即核对是否中奖，不保存。
+      </p>
+      <div class="cluster" style="gap:8px">
+        <input class="input input-sm" data-ref="quick-input" placeholder="01 02 03 04 05 + 06 07"
+          inputmode="numeric" maxlength="60" aria-label="输入要核对的号码"
+          style="flex:1; min-width:190px" />
+        <button class="btn btn-ghost btn-sm" data-act="quick-check">核对</button>
+      </div>
+      <div data-ref="quick-result" aria-live="polite"></div>
+    </div>`
   );
 }
 
@@ -201,6 +247,7 @@ export async function render(ctx) {
     ${meBlock(user, summary)}
     ${latestBlock(overview)}
     ${nextBlock(overview)}
+    ${quickCheckBlock(overview)}
     ${section('最近 10 期', recentBlock(overview.recent), h`<a href="#/stats" style="color:inherit;text-decoration:none">看统计 →</a>`)}
     ${panel(
       h`<div class="stack-sm">
@@ -220,6 +267,38 @@ export async function render(ctx) {
       h`<span><strong>理性购彩。</strong>每注号码中奖概率完全相同，统计与选号不改变概率。彩票是娱乐支出，请量力而行。</span>`
     )}
   </div>`);
+
+  ctx.register('quick-check', async (data, target) => {
+    const input = node.querySelector('[data-ref="quick-input"]');
+    const out = node.querySelector('[data-ref="quick-result"]');
+    const parsed = parseQuickNumbers(input?.value);
+    if (parsed.error) {
+      out.replaceChildren(el(notice(h`<span>${parsed.error}</span>`, 'warn')));
+      return;
+    }
+    target.disabled = true;
+    try {
+      const res = await ctx.api.evaluate({
+        issue: overview.latest.issue,
+        items: [{ front: parsed.front, back: parsed.back, append: false, multiple: 1 }],
+      });
+      const r = res.items[0].result;
+      out.replaceChildren(
+        el(
+          r.won
+            ? notice(
+                h`<span><strong>${r.name}</strong>（命中 ${r.frontHit}+${r.backHit}）· 基本投注 2 元中奖 ${fmtInt(r.amount)} 元</span>`,
+                'good'
+              )
+            : notice(h`<span>未中奖（命中 ${r.frontHit}+${r.backHit}）。单注 2 元，请理性购彩。</span>`)
+        )
+      );
+    } catch (err) {
+      out.replaceChildren(el(notice(h`<span>${err.message || '核对失败'}</span>`, 'bad')));
+    } finally {
+      target.disabled = false;
+    }
+  });
 
   ctx.register('sync', async (data, target) => {
     target.disabled = true;

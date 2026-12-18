@@ -4,6 +4,9 @@
 export const DRAW_WEEKDAYS = [1, 3, 6]; // 周一、周三、周六
 export const DRAW_HOUR = 21;
 export const DRAW_MINUTE = 25;
+export const SALE_HOUR = 21;
+export const SALE_MINUTE = 0;
+export const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 
 export function cstNow(clock = Date.now()) {
   return new Date(clock + 8 * 3600 * 1000);
@@ -34,6 +37,44 @@ export function nextDrawMoment(now = cstNow()) {
     if (at > now.getTime()) return new Date(at);
   }
   return null;
+}
+
+function issueAfter(latest, drawDate) {
+  const yearOfDraw = Number(drawDate.slice(0, 4)) % 100;
+  const latestYear = latest ? Number(latest.d.slice(0, 4)) % 100 : yearOfDraw;
+  if (latest && latestYear === yearOfDraw) {
+    return String(Number(latest.i.slice(0, 2))).padStart(2, '0') + String(Number(latest.i.slice(2)) + 1).padStart(3, '0');
+  }
+  return `${String(yearOfDraw).padStart(2, '0')}001`;
+}
+
+/**
+ * 下一期待展示的开奖信息。
+ * 开奖时间已过但官方结果还没入库时，返回「正在开奖的那一期」（pending: true），
+ * 不能跳过当天把它的期号挂到下一个开奖日。
+ */
+export function nextDrawInfo({ now = cstNow(), latest = null } = {}) {
+  const lastMoment = lastDrawMoment(now);
+  const latestDate = latest?.d ?? null;
+  const pendingLast = Boolean(lastMoment && (!latestDate || latestDate < ymd(lastMoment)));
+  const moment = pendingLast ? lastMoment : nextDrawMoment(now);
+  if (!moment) return null;
+
+  const date = ymd(moment);
+  const issue = issueAfter(latest, date);
+  const cutoffMs = Date.UTC(moment.getUTCFullYear(), moment.getUTCMonth(), moment.getUTCDate(), SALE_HOUR, SALE_MINUTE);
+  const dayStart = (d) => Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  return {
+    issue,
+    date,
+    weekday: WEEKDAYS[moment.getUTCDay()],
+    drawAt: `${String(DRAW_HOUR).padStart(2, '0')}:${String(DRAW_MINUTE).padStart(2, '0')}`,
+    saleCutoff: `${String(SALE_HOUR).padStart(2, '0')}:${String(SALE_MINUTE).padStart(2, '0')}`,
+    saleOpen: now.getTime() < cutoffMs,
+    daysUntil: Math.round((dayStart(moment) - dayStart(now)) / 86400000),
+    minutesUntilDraw: Math.round((moment.getTime() - now.getTime()) / 60000),
+    pending: pendingLast,
+  };
 }
 
 /**

@@ -138,6 +138,7 @@ function resultsBlock() {
   }
   return h`<div class="stack">
     ${results.relaxed ? notice(h`<span>条件较严格，部分号码放宽了数值约束才生成出来。</span>`, 'warn') : ''}
+    ${results.shortfall ? notice(h`<span>你要求 ${results.requested} 注，当前条件下只生成了 ${results.count} 注，可放宽筛选条件后重试。</span>`, 'warn') : ''}
     <div class="spread">
       <span class="faint" style="font-size:var(--fs-xs)">共 ${results.count} 注 · ${results.totalCost} 元</span>
       <button class="btn btn-ghost btn-sm" data-act="save-all">全部保存</button>
@@ -294,30 +295,30 @@ export async function render(ctx) {
           <span class="field-label">前区和值范围</span>
           <div class="range-row">
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="最小" value="${pref.sumMin}"
-              data-change="num" data-field="sumMin" min="15" max="165" />
+              data-change="num" data-field="sumMin" min="15" max="165" aria-label="前区和值最小值" />
             <span class="faint">—</span>
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="最大" value="${pref.sumMax}"
-              data-change="num" data-field="sumMax" min="15" max="165" />
+              data-change="num" data-field="sumMax" min="15" max="165" aria-label="前区和值最大值" />
           </div>
         </div>
         <div class="stack-sm">
           <span class="field-label">奇数个数范围（前区 5 个号里）</span>
           <div class="range-row">
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="最小" value="${pref.oddMin}"
-              data-change="num" data-field="oddMin" min="0" max="5" />
+              data-change="num" data-field="oddMin" min="0" max="5" aria-label="奇数个数最小值" />
             <span class="faint">—</span>
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="最大" value="${pref.oddMax}"
-              data-change="num" data-field="oddMax" min="0" max="5" />
+              data-change="num" data-field="oddMax" min="0" max="5" aria-label="奇数个数最大值" />
           </div>
         </div>
         <div class="stack-sm">
           <span class="field-label">连号组数上限 / 与上期重号上限</span>
           <div class="range-row">
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="连号" value="${pref.maxConsecutive}"
-              data-change="num" data-field="maxConsecutive" min="0" max="4" />
+              data-change="num" data-field="maxConsecutive" min="0" max="4" aria-label="连号组数上限" />
             <span class="faint">/</span>
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="重号" value="${pref.maxRepeatLast}"
-              data-change="num" data-field="maxRepeatLast" min="0" max="5" />
+              data-change="num" data-field="maxRepeatLast" min="0" max="5" aria-label="与上期重号个数上限" />
           </div>
         </div>
         <button class="btn btn-quiet" data-act="reset-filters" style="align-self:flex-start">清空筛选条件</button>
@@ -579,7 +580,7 @@ export async function render(ctx) {
       results = res;
       lastGenerateError = null;
       refreshResults();
-      ctx.toast(`生成 ${res.count} 注`);
+      ctx.toast(res.shortfall ? `生成 ${res.count}/${res.requested} 注` : `生成 ${res.count} 注`);
     } catch (err) {
       lastGenerateError = err.message;
       refreshResults();

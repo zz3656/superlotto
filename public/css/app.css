@@ -20,6 +20,7 @@
   --front-soft: oklch(0.95 0.03 25);
   --back: oklch(0.5 0.16 258);
   --back-soft: oklch(0.945 0.03 258);
+  --ball-ink: oklch(1 0 0);
   --warn: oklch(0.62 0.14 62);
   --warn-soft: oklch(0.96 0.04 75);
   --good: oklch(0.52 0.12 155);
@@ -85,6 +86,7 @@
   --front-soft: oklch(0.29 0.06 25);
   --back: oklch(0.68 0.14 258);
   --back-soft: oklch(0.29 0.06 258);
+  --ball-ink: oklch(0.16 0.006 240);
   --warn: oklch(0.78 0.14 72);
   --warn-soft: oklch(0.3 0.06 75);
   --good: oklch(0.72 0.13 155);
@@ -313,6 +315,15 @@ main {
 .section-head .hint {
   font-size: var(--fs-xs);
   color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+}
+
+.section-head .hint a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
 }
 
 .panel {
@@ -381,7 +392,7 @@ main {
   font-weight: 620;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.01em;
-  color: oklch(1 0 0);
+  color: var(--ball-ink);
   flex: 0 0 auto;
   user-select: none;
 }
@@ -530,7 +541,7 @@ main {
 }
 
 .seg button {
-  min-height: 34px;
+  min-height: 44px;
   padding: 0 var(--sp-3);
   border-radius: 6px;
   font-size: var(--fs-xs);
@@ -551,7 +562,7 @@ main {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 34px;
+  min-height: 44px;
   padding: 0 var(--sp-3);
   border-radius: var(--r-pill);
   border: 1px solid var(--line-strong);
@@ -784,7 +795,7 @@ main {
 .numcell {
   position: relative;
   aspect-ratio: 1;
-  min-height: 38px;
+  min-height: 44px;
   border-radius: 10px;
   border: 1px solid var(--line);
   background: var(--bg);
@@ -848,7 +859,7 @@ main {
 .numcell.combo[data-state='dan'] {
   background: var(--front);
   border-color: var(--front);
-  color: oklch(1 0 0);
+  color: var(--ball-ink);
   font-weight: 640;
 }
 
@@ -900,6 +911,23 @@ main {
   justify-content: flex-end;
 }
 
+.ticket .disclosure {
+  border-color: transparent;
+  background: transparent;
+}
+
+.ticket .disclosure > summary {
+  min-height: 44px;
+  padding: 0 var(--sp-1);
+  font-size: var(--fs-xs);
+  font-weight: 550;
+  color: var(--ink-3);
+}
+
+.ticket .disclosure .disclosure-body {
+  padding: 0 var(--sp-1) var(--sp-1);
+}
+
 /* --------------------------------- 表单 -------------------------------- */
 
 .field {
@@ -931,7 +959,7 @@ main {
 }
 
 .input-sm {
-  min-height: 38px;
+  min-height: 44px;
   font-size: var(--fs-sm);
 }
 
@@ -957,8 +985,8 @@ main {
 }
 
 .stepper button {
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1128,6 +1156,11 @@ details.disclosure .disclosure-body {
   color: color-mix(in oklch, var(--bad) 78%, var(--ink));
 }
 
+.notice-good {
+  background: color-mix(in oklch, var(--good) 12%, var(--bg));
+  color: color-mix(in oklch, var(--good) 78%, var(--ink));
+}
+
 .notice strong {
   color: inherit;
   font-weight: 650;
@@ -1201,6 +1234,12 @@ details.disclosure .disclosure-body {
   }
 }
 
+@media (max-width: 420px) {
+  .numgrid {
+    grid-template-columns: repeat(6, 1fr);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1255,7 +1294,7 @@ details.disclosure .disclosure-body {
 .heatcell .hc {
   font-size: 11px;
   line-height: 1.1;
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1360,28 +1399,28 @@ details.disclosure .disclosure-body {
 .prize-cell .pg-unit {
   font-size: var(--fs-2xs);
   font-weight: 500;
-  color: var(--ink-3);
+  color: var(--ink-2);
   margin-left: 1px;
 }
 
 .prize-cell .pg-cnt {
   font-size: 10px;
-  color: var(--ink-3);
+  color: var(--ink-2);
 }
 
 /* ------------------------------- 顶栏账号 ------------------------------- */
 
 .chip-user {
   max-width: 78px;
-  min-height: 34px;
-  height: 34px;
+  min-height: 44px;
+  height: 44px;
   padding: 0 10px;
   font-size: var(--fs-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   display: inline-block;
-  line-height: 32px;
+  line-height: 42px;
   text-align: center;
 }
 
@@ -1580,7 +1619,7 @@ body.app-login .tabbar {
     flex-direction: row;
     justify-content: flex-start;
     gap: 10px;
-    min-height: 42px;
+    min-height: 44px;
     padding: 0 10px;
     border-radius: 9px;
     font-size: var(--fs-sm);

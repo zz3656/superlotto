@@ -24,16 +24,16 @@
 
 | 页面 | 内容 |
 |---|---|
-| 开奖 | 最新一期号码、形态（和值/奇偶/大小/三区/连号）、奖池进度（含 8 亿阈值刻度）、一/二等奖单注奖金与注数、三至七等奖固定奖、下期开奖倒计时与停售时间、最近 10 期、一键同步 |
+| 开奖 | 最新一期号码、形态（和值/奇偶/大小/三区/连号）、奖池进度（含 8 亿阈值刻度）、一/二等奖单注奖金与注数、三至七等奖固定奖、**快捷验票**（粘贴一注号码对照最新一期，不保存）、下期开奖倒计时与停售时间、最近 10 期、一键同步 |
 | 期次详情 | 单期完整奖级明细、奖池前后值、固定奖档位、复制号码 |
 | 选号 | 7 种策略（纯随机 / 均衡形态 / 热号优先 / 冷号回补 / 遗漏优先 / 避开上期 / 自定义约束）、排除与必含号码、和值/奇偶/连号/重号约束、追加与倍数、成本实时计算、生成理由逐注可解释 |
 | 复式 / 胆拖 | 前区/后区胆拖点选，注数与金额实时结算，单张 2 万/3 万上限告警，一键复制投注单 |
 | 统计 | 30/50/100/200/全部 窗口；号码热力网格（出现次数+遗漏标记）、热号/冷号/遗漏榜、和值分布（实际 vs 精确理论值）、奇偶/大小/三区/连号/重号/尾数分布、后区分布 |
 | 预测 | 每期自动生成一注「综合评分」号码并**冻结存档**，开奖后自动核对奖级与金额；同时用同期 20 注随机号码做基线，判断结果是否只是噪声 |
-| 我的 | 账号体系（注册/登录/改密/退出）、号码只存自己名下、按期号筛选、**每注只对照自己买的期号验票**（未开奖显示「待开奖」）、投入/中奖/净额/中奖率汇总、中奖记录、CSV 导出；管理员可重置密码、升降管理员、删号 |
+| 我的 | 账号体系（注册/登录/改密/退出）、号码只存自己名下、按期号与状态筛选（记住筛选）、**修改备注 / 追加 / 倍数**、**每注只对照自己买的期号验票**（未开奖显示「待开奖」）、投入/中奖/净额/中奖率汇总、中奖记录、CSV 导出；管理员可重置密码、升降管理员、删号、**JSON 备份与恢复** |
 | 规则 | 玩法、7 奖级奖金表（< 8 亿 / ≥ 8 亿两档）、追加投注的真实作用、13 个中奖条件的中奖概率、返奖率、三个历史规则版本 |
 
-其他：浅色/深色主题（跟随系统或手动切换）、大字模式、PWA（可添加到主屏幕，离线可看上次数据）。
+其他：浅色/深色主题（跟随系统 / 浅色 / 深色三档）、大字模式、PWA（可添加到主屏幕，离线可看上次数据）。
 
 ### 账号
 
@@ -106,6 +106,7 @@ services:
       SYNC_INTERVAL_MIN: "${SYNC_INTERVAL_MIN:-15}"
       SYNC_FAST_SEC: "${SYNC_FAST_SEC:-60}"
       SYNC_WAIT_MIN: "${SYNC_WAIT_MIN:-50}"
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
     volumes:
       - ./data:/data                 # 全部数据都在这里
     healthcheck:
@@ -151,6 +152,8 @@ tar czf superlotto-data-$(date +%F).tar.gz data/
 
 恢复时把 `data/` 放回 compose 同目录再 `docker compose up -d` 即可。里面是开奖记录、账号（口令为 scrypt 加盐散列）、号码、会话。
 
+管理员也可以在「我的 → 备份与恢复」里下载 JSON 备份（开奖、账号散列、号码与预测，**不含会话**），并用它一键覆盖恢复；恢复接口会校验文件结构，恢复后已不存在账号的会话会自动失效。
+
 ### 不用 compose 也可以
 
 ```bash
@@ -167,7 +170,7 @@ docker run -d --name superlotto --restart unless-stopped \
 ```bash
 npm start          # 默认 0.0.0.0:8080，DATA_DIR=./data
 PORT=8848 npm start
-npm test           # 49 项单元测试
+npm test           # 全部单元测试 + HTTP API 集成测试
 npm run seed       # 从官方接口重建 data/seed.json
 ```
 
@@ -179,7 +182,7 @@ npm run seed       # 从官方接口重建 data/seed.json
 |---|---|
 | `data/draws.json` | 开奖记录（首次启动从镜像内置种子复制，之后由定时同步更新） |
 | `data/tickets.json` | 保存的号码 |
-| `data/predictions.json` | 每期冻结的预测号码与核对结果 |
+| `data/predictions.json` | 每期冻结的预测号码与核对结果（运行时自动创建，不随仓库分发） |
 | `data/users.json` | 账号（口令为 scrypt 加盐散列，无明文） |
 | `data/sessions.json` | 登录会话（只存令牌的 SHA-256） |
 
@@ -193,9 +196,10 @@ npm run seed       # 从官方接口重建 data/seed.json
 | `DATA_DIR` | `/data`（镜像内） | 数据目录，compose 挂载 `./data` |
 | `REGISTRATION_OPEN` | `true` | 是否允许自助注册。设 `false` 后只能由管理员建号 |
 | `REGISTRATION_CODE` | 空 | 非空时注册需填邀请码。穿透到公网时建议设置 |
-| `SYNC_INTERVAL_MIN` | `15` | 非开奖时段的兜底同步间隔（分钟），`0` 表示关闭后台同步 |
+| `SYNC_INTERVAL_MIN` | `15` | 非开奖时段的兜底同步间隔（分钟），`0` 表示关闭后台同步并跳过启动时自动同步 |
 | `SYNC_FAST_SEC` | `60` | 开奖窗口内的轮询间隔（秒），最小 20 |
 | `SYNC_WAIT_MIN` | `50` | 开奖后等结果的最长分钟数，超过转慢速 |
+| `TRUST_PROXY` | `false` | 信任反向代理的 `X-Forwarded-For/Proto`。仅放在可信反代后面时设 `true`，否则伪造来源 IP 可绕过登录限流 |
 | `TZ` | `Asia/Shanghai` | 时区，影响下期开奖/停售时间计算 |
 
 ## 部署到 NAS（fnOS / 群晖 / unRAID 等）
@@ -229,8 +233,9 @@ npm run seed       # 从官方接口重建 data/seed.json
 | POST | `/api/auth/login` | 登录（失败限流） |
 | POST | `/api/auth/logout` | 退出 |
 | POST | `/api/auth/password` | 修改密码 |
-| GET | `/api/tickets?issue=` | 我的号码（每注按自己的期号验票） |
+| GET | `/api/tickets?issue=&status=` | 我的号码（可按期号与待开奖/已中奖/未中奖筛选；每注按自己的期号验票） |
 | POST | `/api/tickets` | 保存号码（同一期同号码会去重） |
+| PATCH | `/api/tickets/:id` | 修改自己的号码备注、追加、倍数 |
 | DELETE | `/api/tickets/:id` | 删除号码 |
 | GET | `/api/predictions` | 预测记录：本期冻结号码、历史核对、模型/随机/理论对照 |
 | POST | `/api/predictions/run` | 为下一期生成预测（幂等，同一期只生成一次） |
@@ -240,12 +245,14 @@ npm run seed       # 从官方接口重建 data/seed.json
 | POST | `/api/admin/users/:id/reset` | 重置密码（管理员） |
 | POST | `/api/admin/users/:id/role` | 设为/取消管理员（管理员） |
 | DELETE | `/api/admin/users/:id` | 删除账号（管理员） |
+| GET | `/api/admin/backup` | 下载 JSON 数据备份（管理员，不含会话） |
+| POST | `/api/admin/restore` | 用备份文件覆盖恢复数据（管理员） |
 | POST | `/api/generate` | 选号（strategy/count/window/filters/append/multiple） |
 | POST | `/api/evaluate` | 批量验票 |
 | POST | `/api/tools/combos` | 复式胆拖注数计算 |
 | POST | `/api/sync` | 立即同步（管理员，`{full:true}` 全量回补） |
 
-除公共读接口外，写操作都需要登录 Cookie；管理接口还需要 `role=admin`。
+除 `/api/health` 以及登录/注册/退出（`/api/auth/me`、`login`、`register`、`logout`）外，所有接口都需要登录 Cookie；管理接口还需要 `role=admin`。所有写请求（含登录/注册/退出）必须带 `Content-Type: application/json`，否则返回 415。
 
 ## 数据来源
 
@@ -266,7 +273,7 @@ npm run seed       # 从官方接口重建 data/seed.json
 - 仓库：<https://github.com/zz3656/superlotto>（MIT）
 - 镜像：<https://hub.docker.com/r/zz3656/superlotto>
 
-推送 `main` 会跑 `.github/workflows/docker.yml`：先跑 49 项单元测试，再构建镜像、起容器打 `/api/health` 做冒烟验证（同时校验未登录访问受保护接口返回 401），通过后才推镜像。
+推送 `main` 会跑 `.github/workflows/docker.yml`：先跑全部单元测试与 HTTP API 集成测试，再构建镜像、起容器打 `/api/health` 做冒烟验证（同时校验未登录访问受保护接口返回 401），通过后才推镜像。
 
 打标签发版（会额外产出 `X.Y.Z` / `X.Y` 标签的镜像，`latest` 始终跟随 `main`）：
 
@@ -291,7 +298,7 @@ docker-compose.yml        用现成镜像部署（推荐）
 docker-compose.build.yml  从源码构建
 .env.example              端口 / 注册策略 / 同步节拍
 scripts/       build-seed.mjs 重建种子
-test/          node:test 单元测试（49 项）
+test/          node:test 单元测试 + HTTP API 集成测试
 .github/       GitHub Actions：测试 → 容器冒烟 → 多架构镜像推送
 ```
 

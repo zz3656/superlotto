@@ -7,9 +7,9 @@ import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
 import crypto from 'node:crypto';
 
-import { initStore, store, latestDraw, recentDraws, getDraw, saveTickets, saveUsers, saveSessions, savePredictions, DATA_DIR } from './store.mjs';
+import { initStore, store, latestDraw, recentDraws, getDraw, saveTickets, saveUsers, saveSessions, savePredictions, saveSettings, saveDraws, replaceDraws, DATA_DIR } from './store.mjs';
 import { syncLatest, syncAll } from './sync.mjs';
-import { cstNow, ymd as ymdOfCst, syncPlan, nextDrawMoment } from './schedule.mjs';
+import { cstNow, ymd, syncPlan, nextDrawInfo as nextDrawInfoAt, WEEKDAYS } from './schedule.mjs';
 import { computeStats, statsContext, profile } from './stats.mjs';
 import { generate, STRATEGIES, combinationCount, ticketCost, singleTicketOdds, DEFAULT_FILTERS } from './generate.mjs';
 import { predictIssue, baselineTickets, MODEL, MODEL_LABEL } from './predict.mjs';
@@ -45,9 +45,8 @@ const SYNC_WAIT_MIN = Math.max(10, Number(process.env.SYNC_WAIT_MIN ?? 50));
 const SYNC_ENABLED = SYNC_INTERVAL_MIN !== 0;
 const APP_VERSION = JSON.parse(await readFile(path.join(__dirname, '..', 'package.json'), 'utf8')).version;
 
-const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
-const DRAW_WEEKDAYS = [1, 3, 6]; // 周一、周三、周六
 const COOKIE = 'sl_sid';
+const TRUST_PROXY = /^(1|true|yes)$/i.test(String(process.env.TRUST_PROXY ?? 'false'));
 
 /* ------------------------------ 基础工具 ------------------------------ */
 
@@ -138,8 +137,11 @@ function authOf(req) {
 }
 
 function clientIp(req) {
-  const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
-  return fwd || req.socket.remoteAddress || 'unknown';
+  if (TRUST_PROXY) {
+    const fwd = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim();
+    if (fwd) return fwd;
+  }
+  return req.socket.remoteAddress || 'unknown';
 }
 
 /** 写操作必须先登录；同时拒绝非 JSON 的表单式请求，降低 CSRF 面 */
@@ -163,10 +165,6 @@ function requireAdmin(req, res) {
   return auth;
 }
 
-function nowCST() {
-  return new Date(Date.now() + 8 * 3600 * 1000);
-}
-
 /** 带 +08:00 偏移的 ISO 时间：既符合标准又能一眼看出是北京时间 */
 function localIso(input = new Date()) {
   const d = new Date(new Date(input).getTime() + 8 * 3600 * 1000);
@@ -174,40 +172,8 @@ function localIso(input = new Date()) {
   return `${d.getUTCFullYear()}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}+08:00`;
 }
 
-function ymd(d) {
-  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
-}
-
 function nextDrawInfo() {
-  const now = nowCST();
-  const latest = latestDraw();
-  for (let offset = 0; offset < 10; offset += 1) {
-    const day = new Date(now.getTime() + offset * 86400 * 1000);
-    if (!DRAW_WEEKDAYS.includes(day.getUTCDay())) continue;
-    const cutoff = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 21, 0, 0));
-    const drawAt = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate(), 21, 25, 0));
-    if (now.getTime() >= drawAt.getTime()) continue;
-    const dateStr = ymd(day);
-    const yearOfDraw = Number(dateStr.slice(0, 4)) % 100;
-    const latestYear = latest ? Number(latest.d.slice(0, 4)) % 100 : yearOfDraw;
-    let issue;
-    if (latest && yearOfDraw === latestYear) {
-      issue = String(Number(latest.i.slice(0, 2))).padStart(2, '0') + String(Number(latest.i.slice(2)) + 1).padStart(3, '0');
-    } else {
-      issue = `${String(yearOfDraw).padStart(2, '0')}001`;
-    }
-    return {
-      issue,
-      date: dateStr,
-      weekday: WEEKDAYS[day.getUTCDay()],
-      drawAt: '21:25',
-      saleCutoff: '21:00',
-      saleOpen: now.getTime() < cutoff.getTime(),
-      daysUntil: offset,
-      minutesUntilDraw: Math.round((drawAt.getTime() - now.getTime()) / 60000),
-    };
-  }
-  return null;
+  return nextDrawInfoAt({ now: cstNow(), latest: latestDraw() });
 }
 
 /* ------------------------------ 视图组装 ------------------------------ */
@@ -250,7 +216,7 @@ function overview(req) {
   return {
     ok: true,
     version: APP_VERSION,
-    today: ymd(nowCST()),
+    today: ymd(cstNow()),
     latest: drawView(latest),
     recent: recentDraws(10).map(drawView),
     nextDraw: nextDrawInfo(),
@@ -307,8 +273,16 @@ function predictionView(p) {
   };
 }
 
-/** 为「下一期」生成预测；同一期只生成一次，之后永不改写 */
-async function ensurePrediction() {
+let predictionLock = Promise.resolve();
+
+/** 为「下一期」生成预测；同一期只生成一次，并发调用串行化，之后永不改写 */
+function ensurePrediction() {
+  const job = predictionLock.then(ensurePredictionOnce, ensurePredictionOnce);
+  predictionLock = job.catch(() => {});
+  return job;
+}
+
+async function ensurePredictionOnce() {
   const next = nextDrawInfo();
   if (!next) return null;
   if (getDraw(next.issue)) return null; // 已经开奖的期不补预测，避免用事后数据
@@ -343,6 +317,7 @@ function predictionsPayload() {
   const perIssue = 20;
   let baselineWins = 0;
   let baselineWon = 0;
+  const baselineByLevel = {};
   for (const p of drawn) {
     const draw = getDraw(p.issue);
     if (!draw) continue;
@@ -351,6 +326,7 @@ function predictionsPayload() {
       if (r.won) {
         baselineWins += 1;
         baselineWon += r.amount;
+        baselineByLevel[r.name] = (baselineByLevel[r.name] || 0) + 1;
       }
     }
   }
@@ -387,6 +363,9 @@ function predictionsPayload() {
       wins: baselineWins,
       won: baselineWon,
       winRate: baselineTicketsTotal ? baselineWins / baselineTicketsTotal : 0,
+      byLevel: baselineByLevel,
+      expectedWins: baselineTicketsTotal * theoretical,
+      net: baselineWon - baselineTicketsTotal * PREDICTION_COST,
     },
     disclaimer:
       '每期开奖相互独立，模型无法改变中奖概率。这里是「先冻结预测、开奖后核对」的记录实验，随机基线用来判断结果是否只是噪声。',
@@ -407,10 +386,132 @@ function evaluateTicket(t) {
   return { ...t, cost: ticketCostOf(t), result, pending: !draw };
 }
 
-function userTicketList(userId, issueFilter) {
+function userTicketList(userId, issueFilter, statusFilter = 'all') {
   let list = store.tickets.filter((t) => t.userId === userId);
   if (issueFilter && issueFilter !== 'all') list = list.filter((t) => t.issue === issueFilter);
-  return list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map(evaluateTicket);
+  const items = list.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt))).map(evaluateTicket);
+  if (statusFilter === 'pending') return items.filter((t) => t.pending);
+  if (statusFilter === 'won') return items.filter((t) => t.result?.won);
+  if (statusFilter === 'lost') return items.filter((t) => !t.pending && t.result && !t.result.won);
+  return items;
+}
+
+/* ------------------------------ 备份 / 恢复 ------------------------------ */
+
+function validNumberSet(arr, count, max) {
+  return (
+    Array.isArray(arr) &&
+    arr.length === count &&
+    new Set(arr).size === count &&
+    arr.every((n) => Number.isInteger(n) && n >= 1 && n <= max)
+  );
+}
+
+function validateBackup(bundle) {
+  const errors = [];
+  const push = (msg) => {
+    if (errors.length < 12) errors.push(msg);
+  };
+  if (!bundle || typeof bundle !== 'object' || Array.isArray(bundle)) return ['备份文件不是合法的 JSON 对象'];
+  if (bundle.format !== 'superlotto-backup') push('不是 SuperLotto 备份文件（format 不匹配）');
+  if (bundle.formatVersion !== 1) push(`不支持的备份格式版本：${bundle.formatVersion}`);
+  const data = bundle.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return [...errors, '备份缺少 data 字段'].filter(Boolean);
+
+  if (!Array.isArray(data.draws)) push('data.draws 必须是数组');
+  else {
+    for (let idx = 0; idx < data.draws.length; idx += 1) {
+      const d = data.draws[idx];
+      if (
+        !d ||
+        typeof d !== 'object' ||
+        typeof d.i !== 'string' ||
+        typeof d.d !== 'string' ||
+        !validNumberSet(d.f, 5, 35) ||
+        !validNumberSet(d.b, 2, 12)
+      ) {
+        push(`开奖记录第 ${idx + 1} 条格式不正确`);
+        if (errors.length >= 12) break;
+      }
+    }
+  }
+
+  if (!Array.isArray(data.users)) push('data.users 必须是数组');
+  else {
+    const ids = new Set();
+    const names = new Set();
+    for (let idx = 0; idx < data.users.length; idx += 1) {
+      const u = data.users[idx];
+      if (
+        !u ||
+        typeof u !== 'object' ||
+        typeof u.id !== 'string' ||
+        !u.id ||
+        typeof u.username !== 'string' ||
+        !u.username.trim() ||
+        typeof u.salt !== 'string' ||
+        typeof u.hash !== 'string' ||
+        !['admin', 'user'].includes(u.role)
+      ) {
+        push(`账号第 ${idx + 1} 条格式不正确`);
+        if (errors.length >= 12) break;
+      } else {
+        if (ids.has(u.id)) push(`账号 id 重复：${u.id}`);
+        if (names.has(u.username.toLowerCase())) push(`用户名重复：${u.username}`);
+        ids.add(u.id);
+        names.add(u.username.toLowerCase());
+      }
+    }
+    if (data.users.length && !data.users.some((u) => u?.role === 'admin')) push('备份中至少需要一个管理员账号');
+  }
+
+  const userIds = new Set(data.users?.map?.((u) => u?.id).filter(Boolean) || []);
+  if (!Array.isArray(data.tickets)) push('data.tickets 必须是数组');
+  else {
+    for (let idx = 0; idx < data.tickets.length; idx += 1) {
+      const t = data.tickets[idx];
+      if (
+        !t ||
+        typeof t !== 'object' ||
+        typeof t.id !== 'string' ||
+        !t.id ||
+        !validNumberSet(t.front, 5, 35) ||
+        !validNumberSet(t.back, 2, 12)
+      ) {
+        push(`号码第 ${idx + 1} 条格式不正确`);
+        if (errors.length >= 12) break;
+      } else if (t.userId != null && !userIds.has(t.userId)) {
+        push(`号码第 ${idx + 1} 条引用了不存在的账号`);
+        if (errors.length >= 12) break;
+      } else if (t.multiple != null && (!Number.isInteger(t.multiple) || t.multiple < 1 || t.multiple > 99)) {
+        push(`号码第 ${idx + 1} 条倍数不合法`);
+        if (errors.length >= 12) break;
+      }
+    }
+  }
+
+  if (data.predictions != null) {
+    if (!Array.isArray(data.predictions)) push('data.predictions 必须是数组');
+    else {
+      for (let idx = 0; idx < data.predictions.length; idx += 1) {
+        const p = data.predictions[idx];
+        if (
+          !p ||
+          typeof p !== 'object' ||
+          typeof p.issue !== 'string' ||
+          !validNumberSet(p.front, 5, 35) ||
+          !validNumberSet(p.back, 2, 12)
+        ) {
+          push(`预测记录第 ${idx + 1} 条格式不正确`);
+          if (errors.length >= 12) break;
+        }
+      }
+    }
+  }
+  if (data.settings != null && (typeof data.settings !== 'object' || Array.isArray(data.settings))) {
+    push('data.settings 必须是对象');
+  }
+  return errors;
 }
 
 function summarize(items) {
@@ -491,12 +592,16 @@ async function apiRoute(req, res, url) {
   const { pathname, searchParams } = url;
   const method = req.method || 'GET';
 
-  // 默认全站需要登录：只有健康检查与登录/注册入口开放
-  if (!PUBLIC_PATHS.has(pathname)) {
-    const type = String(req.headers['content-type'] || '');
-    if (method !== 'GET' && !type.includes('application/json')) {
+  // 所有写操作必须是 JSON（包括登录/注册/退出），降低表单式 CSRF 面
+  if (method !== 'GET' && method !== 'HEAD') {
+    const type = String(req.headers['content-type'] || '').toLowerCase();
+    if (!type.includes('application/json')) {
       return sendError(res, 415, '写操作需要 application/json');
     }
+  }
+
+  // 默认全站需要登录：只有健康检查与登录/注册入口开放
+  if (!PUBLIC_PATHS.has(pathname)) {
     const auth = authOf(req);
     if (!auth) return sendError(res, 401, '请先登录', { needLogin: true });
     req.__auth = auth;
@@ -639,6 +744,63 @@ async function apiRoute(req, res, url) {
     return sendJson(res, 200, { ok: true });
   }
 
+  if (pathname === '/api/admin/backup' && method === 'GET') {
+    const auth = requireAdmin(req, res);
+    if (!auth) return;
+    const backup = {
+      format: 'superlotto-backup',
+      formatVersion: 1,
+      appVersion: APP_VERSION,
+      exportedAt: new Date().toISOString(),
+      data: {
+        draws: store.draws,
+        tickets: store.tickets,
+        users: store.users,
+        predictions: store.predictions,
+        settings: store.settings,
+      },
+    };
+    const body = Buffer.from(JSON.stringify(backup), 'utf8');
+    const fileName = `superlotto-backup-${ymd(cstNow())}.json`;
+    res.writeHead(200, {
+      'content-type': 'application/json; charset=utf-8',
+      'content-disposition': `attachment; filename="${fileName}"`,
+      'content-length': body.length,
+      'cache-control': 'no-store',
+    });
+    return res.end(body);
+  }
+
+  if (pathname === '/api/admin/restore' && method === 'POST') {
+    const auth = requireAdmin(req, res);
+    if (!auth) return;
+    const bundle = await readBody(req, 20 * 1024 * 1024);
+    const errors = validateBackup(bundle);
+    if (errors.length) return sendError(res, 400, errors.join('；'), { problems: errors });
+    const data = bundle.data;
+    replaceDraws(data.draws);
+    store.users = data.users;
+    store.tickets = data.tickets;
+    store.predictions = data.predictions || [];
+    store.settings = data.settings || {};
+    const userIds = new Set(store.users.map((u) => u.id));
+    store.sessions = store.sessions.filter((s) => userIds.has(s.userId));
+    if (bundle.exportedAt && Number.isFinite(Date.parse(bundle.exportedAt))) {
+      store.meta.lastSyncAt = new Date(bundle.exportedAt).toISOString();
+      store.meta.lastSyncStatus = 'restored';
+    }
+    await Promise.all([saveDraws(), saveTickets(), saveUsers(), savePredictions(), saveSettings(), saveSessions()]);
+    return sendJson(res, 200, {
+      ok: true,
+      restored: {
+        draws: store.draws.length,
+        tickets: store.tickets.length,
+        users: store.users.length,
+        predictions: store.predictions.length,
+      },
+    });
+  }
+
   /* ---------- 公共只读 ---------- */
 
   if (pathname === '/api/health') {
@@ -721,6 +883,7 @@ async function apiRoute(req, res, url) {
       append: !!body.append,
       multiple: body.multiple || 1,
     });
+    if (result.problems?.length) return sendError(res, 400, result.problems.join('；'));
     return sendJson(res, 200, { ok: true, ...result, strategies: STRATEGIES, filters: DEFAULT_FILTERS });
   }
 
@@ -769,10 +932,12 @@ async function apiRoute(req, res, url) {
     const auth = requireAuth(req, res);
     if (!auth) return;
     const issueFilter = searchParams.get('issue') || 'all';
-    const items = userTicketList(auth.user.id, issueFilter);
+    const statusFilter = searchParams.get('status') || 'all';
+    const items = userTicketList(auth.user.id, issueFilter, statusFilter);
     return sendJson(res, 200, {
       ok: true,
       issue: issueFilter,
+      status: statusFilter,
       items,
       issues: issueOptions(auth.user.id),
       summary: summarize(items),
@@ -814,6 +979,28 @@ async function apiRoute(req, res, url) {
     store.tickets.push(ticket);
     await saveTickets();
     return sendJson(res, 200, { ok: true, ticket });
+  }
+
+  if (pathname.startsWith('/api/tickets/') && method === 'PATCH') {
+    const auth = requireAuth(req, res);
+    if (!auth) return;
+    const id = pathname.split('/')[3];
+    const target = store.tickets.find((t) => t.id === id);
+    if (!target) return sendError(res, 404, '没有这条记录');
+    if (target.userId !== auth.user.id) return sendError(res, 403, '不能修改别人的号码');
+    const body = await readBody(req);
+    let multiple = target.multiple || 1;
+    if (body.multiple !== undefined) {
+      multiple = Number(body.multiple);
+      if (!Number.isInteger(multiple) || multiple < 1 || multiple > 99) {
+        return sendError(res, 400, '倍数需为 1–99 的整数');
+      }
+    }
+    if (body.append !== undefined) target.append = Boolean(body.append);
+    if (body.note !== undefined) target.note = String(body.note || '').slice(0, 60);
+    target.multiple = multiple;
+    await saveTickets();
+    return sendJson(res, 200, { ok: true, ticket: evaluateTicket(target) });
   }
 
   if (pathname.startsWith('/api/tickets/') && method === 'DELETE') {
@@ -982,8 +1169,8 @@ async function bootSync() {
   else console.warn('[sync] 同步失败：', latest.error);
 }
 
-bootSync()
-  .then(() => ensurePrediction())
+const startupTask = SYNC_ENABLED ? bootSync().then(() => ensurePrediction()) : Promise.resolve(ensurePrediction());
+startupTask
   .catch((err) => console.warn('[sync] 启动同步异常：', err.message))
   .finally(() => {
     if (!SYNC_ENABLED) return;

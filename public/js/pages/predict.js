@@ -91,6 +91,12 @@ function compareBlock(data) {
       <p class="faint" style="font-size:var(--fs-xs); margin-top:2px">
         随机基线是同期用纯随机生成的 ${baseline.perIssue} 注/期，不花钱，只用来判断模型结果是否超出噪声。
       </p>
+      ${baseline.tickets
+        ? h`<p class="faint" style="font-size:var(--fs-xs); margin:0">
+            基线共 ${fmtInt(baseline.tickets)} 注，中奖 ${baseline.wins} 次（理论期望 ${baseline.expectedWins.toFixed(2)} 次），
+            中奖金额 ${fmtAmount(baseline.won)}。模型中奖 ${summary.wins} 次，投入 ${fmtInt(summary.spent)} 元，中奖 ${fmtAmount(summary.won)} 元。
+          </p>`
+        : ''}
     </div>`
   );
 }

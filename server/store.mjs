@@ -109,6 +109,12 @@ export function getDraw(issue) {
   return store.drawsByIssue.get(String(issue)) || null;
 }
 
+/** 恢复备份时整批替换开奖记录并重建索引 */
+export function replaceDraws(draws) {
+  store.draws = draws;
+  indexDraws();
+}
+
 export function latestDraw() {
   return store.draws.length ? store.draws[store.draws.length - 1] : null;
 }

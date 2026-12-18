@@ -21,6 +21,8 @@ services:
       SYNC_FAST_SEC: "${SYNC_FAST_SEC:-60}"
       # 开奖后等待结果的最长分钟数，超过转回慢速轮询
       SYNC_WAIT_MIN: "${SYNC_WAIT_MIN:-50}"
+      # 只有放在可信反向代理后面时才设为 true，用于读取 X-Forwarded-For/Proto
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
     volumes:
       # 全部数据：开奖记录 / 账号 / 号码 / 会话。备份这一个目录即可。
       - ./data:/data

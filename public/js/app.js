@@ -160,6 +160,15 @@ setUnauthorizedHandler((err) => {
   if (!location.hash.startsWith('#/login')) location.hash = `#/login${next}`;
 });
 
+function applyTheme(pref) {
+  const dark = pref === 'auto' ? matchMedia('(prefers-color-scheme: dark)').matches : pref === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+}
+
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+  if ((localStorage.getItem('sl-theme') || 'auto') === 'auto') applyTheme('auto');
+});
+
 async function render() {
   const { page, name, params } = parseRoute();
 
@@ -262,10 +271,11 @@ document.addEventListener('click', async (event) => {
   if (globalBtn) {
     const kind = globalBtn.dataset.global;
     if (kind === 'theme') {
-      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-      document.documentElement.dataset.theme = next;
+      const current = localStorage.getItem('sl-theme') || 'auto';
+      const next = current === 'auto' ? 'light' : current === 'light' ? 'dark' : 'auto';
       localStorage.setItem('sl-theme', next);
-      toast(next === 'dark' ? '深色主题' : '浅色主题', 1200);
+      applyTheme(next);
+      toast(next === 'auto' ? '主题跟随系统' : next === 'dark' ? '深色主题' : '浅色主题', 1200);
     } else if (kind === 'size') {
       const large = document.documentElement.dataset.size === 'lg';
       if (large) delete document.documentElement.dataset.size;

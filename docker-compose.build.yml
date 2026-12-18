@@ -15,6 +15,7 @@ services:
       SYNC_INTERVAL_MIN: "${SYNC_INTERVAL_MIN:-15}"
       SYNC_FAST_SEC: "${SYNC_FAST_SEC:-60}"
       SYNC_WAIT_MIN: "${SYNC_WAIT_MIN:-50}"
+      TRUST_PROXY: "${TRUST_PROXY:-false}"
     volumes:
       - ./data:/data
     healthcheck:

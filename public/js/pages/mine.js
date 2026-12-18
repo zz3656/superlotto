@@ -3,7 +3,37 @@ import { balls, panel, section, row, badge, notice, empty } from '../ui.js';
 
 export const title = '我的';
 
-let issueFilter = 'all';
+const FILTER_KEY = 'sl-mine-filter';
+const STATUS_FILTERS = [
+  { value: 'all', label: '全部状态' },
+  { value: 'pending', label: '待开奖' },
+  { value: 'won', label: '已中奖' },
+  { value: 'lost', label: '未中奖' },
+];
+
+function loadFilters() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(FILTER_KEY) || '{}');
+    return {
+      issue: String(saved.issue || 'all'),
+      status: STATUS_FILTERS.some((s) => s.value === saved.status) ? saved.status : 'all',
+    };
+  } catch {
+    return { issue: 'all', status: 'all' };
+  }
+}
+
+const savedFilters = loadFilters();
+let issueFilter = savedFilters.issue;
+let statusFilter = savedFilters.status;
+
+function saveFilters() {
+  try {
+    localStorage.setItem(FILTER_KEY, JSON.stringify({ issue: issueFilter, status: statusFilter }));
+  } catch {
+    /* 忽略隐私模式等存储失败 */
+  }
+}
 
 function statusBadge(t) {
   if (t.pending) return h`<span class="badge">待第 ${t.issue} 期开奖</span>`;
@@ -39,6 +69,32 @@ function ticketRow(t) {
         <button class="btn btn-quiet btn-sm" data-act="arm-delete" data-id="${t.id}">删除</button>
       </span>
     </div>
+    <details class="disclosure ticket-edit">
+      <summary>编辑备注 / 追加 / 倍数</summary>
+      <div class="disclosure-body">
+        <div class="stack-sm">
+          <label class="field">
+            <span class="field-label">备注（最多 60 字）</span>
+            <input class="input input-sm" data-ref="edit-note" maxlength="60"
+              value="${t.note || ''}" placeholder="如：彩票站机选 / 自选号" />
+          </label>
+          <div class="cluster" style="gap:10px">
+            <label class="cluster" style="gap:6px; min-height:44px; cursor:pointer">
+              <input type="checkbox" data-ref="edit-append" ${t.append ? 'checked' : ''}
+                style="accent-color:var(--ink); width:18px; height:18px" />
+              <span style="font-size:var(--fs-sm)">追加投注（每注 +1 元）</span>
+            </label>
+            <label class="cluster" style="gap:6px">
+              <span class="field-label">倍数</span>
+              <input class="input input-sm num" data-ref="edit-multiple" type="number" inputmode="numeric"
+                min="1" max="99" value="${t.multiple || 1}" style="width:78px" />
+            </label>
+            <button class="btn btn-primary btn-sm" data-act="update-ticket" data-id="${t.id}">保存修改</button>
+          </div>
+          <span class="faint" style="font-size:var(--fs-2xs)">修改追加或倍数会按新成本重新计算投入与中奖金额。</span>
+        </div>
+      </div>
+    </details>
   </article>`;
 }
 
@@ -46,7 +102,7 @@ function loginPrompt() {
   return panel(
     empty(
       '登录后才能保存号码',
-      '开奖、统计、规则和选号生成都不用登录；保存号码、查看中奖、导出记录需要一个账号。',
+      '全站需要登录后查看；号码按账号隔离，只保存在你自己的账号下。',
       h`<div class="cluster" style="gap:8px; justify-content:center">
         <a class="btn btn-primary btn-sm" href="#/login?next=%23%2Fmine" style="text-decoration:none">登录</a>
         <a class="btn btn-ghost btn-sm" href="#/login?mode=register&next=%23%2Fmine" style="text-decoration:none">注册</a>
@@ -130,7 +186,8 @@ function adminBlock(users, me) {
       <div class="stack-sm">
         <span class="field-label">直接建号（不需要对方自己注册）</span>
         <div class="cluster" style="gap:8px">
-          <input class="input input-sm" data-ref="new-user" placeholder="用户名" maxlength="16" style="flex:1; min-width:110px" />
+          <input class="input input-sm" data-ref="new-user" placeholder="用户名" maxlength="16"
+            aria-label="新账号用户名" style="flex:1; min-width:110px" />
           <button class="btn btn-ghost btn-sm" data-act="admin-create">创建账号</button>
         </div>
         <span class="faint" style="font-size:var(--fs-2xs)">
@@ -138,6 +195,19 @@ function adminBlock(users, me) {
         </span>
       </div>
       <div data-ref="admin-msg"></div>
+      <hr class="divider" />
+      <div class="stack-sm">
+        <span class="field-label">备份与恢复</span>
+        <p class="faint" style="font-size:var(--fs-2xs); margin:0">
+          下载 JSON 备份（开奖、账号散列、号码与预测，不含会话）；恢复会覆盖当前全部数据，请谨慎操作。
+        </p>
+        <div class="cluster" style="gap:8px">
+          <a class="btn btn-ghost btn-sm" href="/api/admin/backup" download style="text-decoration:none">下载备份</a>
+          <input class="input input-sm" type="file" accept="application/json,.json" data-ref="restore-file"
+            aria-label="选择备份文件" style="flex:1; min-width:180px" />
+          <button class="btn btn-quiet btn-sm" data-act="admin-restore">恢复备份</button>
+        </div>
+      </div>
     </div>`
   );
 }
@@ -159,10 +229,15 @@ export async function render(ctx) {
 
   const [summaryRes, ticketsRes] = await Promise.all([
     ctx.api.mySummary(),
-    ctx.api.tickets({ issue: issueFilter }),
+    ctx.api.tickets({ issue: issueFilter, status: statusFilter }),
   ]);
   const { summary, wins, issues: issueStats } = summaryRes;
-  const { items, issues } = ticketsRes;
+  let { items, issues } = ticketsRes;
+  if (issueFilter !== 'all' && !issues.some((it) => String(it.issue) === String(issueFilter))) {
+    issueFilter = 'all';
+    saveFilters();
+    ({ items, issues } = await ctx.api.tickets({ issue: issueFilter, status: statusFilter }));
+  }
 
   const isAdminUser = user.role === 'admin';
   const ratio = summary.spent ? summary.won / summary.spent : 0;
@@ -213,13 +288,23 @@ export async function render(ctx) {
     ${section(
       '我的号码',
       h`<div class="stack" style="gap:var(--sp-3)">
-        <div class="spread">
-          <span class="field-label">按期号筛选</span>
-          <select class="input input-sm" style="max-width:190px" data-change="issue">
-            ${issueOptions.map(
-              (o) => h`<option value="${o.value}" ${String(o.value) === String(issueFilter) ? 'selected' : ''}>${o.label}</option>`
-            )}
-          </select>
+        <div class="cluster" style="gap:10px; justify-content:space-between">
+          <label class="cluster" style="gap:6px">
+            <span class="field-label">期号</span>
+            <select class="input input-sm" style="max-width:190px" data-change="issue">
+              ${issueOptions.map(
+                (o) => h`<option value="${o.value}" ${String(o.value) === String(issueFilter) ? 'selected' : ''}>${o.label}</option>`
+              )}
+            </select>
+          </label>
+          <label class="cluster" style="gap:6px">
+            <span class="field-label">状态</span>
+            <select class="input input-sm" style="max-width:140px" data-change="status">
+              ${STATUS_FILTERS.map(
+                (o) => h`<option value="${o.value}" ${o.value === statusFilter ? 'selected' : ''}>${o.label}</option>`
+              )}
+            </select>
+          </label>
         </div>
         ${list}
       </div>`,
@@ -233,9 +318,9 @@ export async function render(ctx) {
       <div class="disclosure-body">
         <div class="stack-sm">
           <span class="field-label">修改密码</span>
-          <input class="input input-sm" type="password" data-ref="old-pass" placeholder="当前密码" autocomplete="current-password" />
-          <input class="input input-sm" type="password" data-ref="new-pass" placeholder="新密码（至少 6 位）" autocomplete="new-password" />
-          <input class="input input-sm" type="password" data-ref="new-pass2" placeholder="再输一次新密码" autocomplete="new-password" />
+          <input class="input input-sm" type="password" data-ref="old-pass" placeholder="当前密码" autocomplete="current-password" aria-label="当前密码" />
+          <input class="input input-sm" type="password" data-ref="new-pass" placeholder="新密码（至少 6 位）" autocomplete="new-password" aria-label="新密码" />
+          <input class="input input-sm" type="password" data-ref="new-pass2" placeholder="再输一次新密码" autocomplete="new-password" aria-label="再次输入新密码" />
           <button class="btn btn-ghost btn-sm" data-act="change-pass" style="align-self:flex-start">保存新密码</button>
         </div>
         <hr class="divider" />
@@ -262,14 +347,41 @@ export async function render(ctx) {
   ctx.register('logout', async () => {
     await ctx.api.logout();
     ctx.setUser(null);
-    await ctx.loadOverview(true);
+    ctx.state.overview = null;
     ctx.toast('已退出');
-    ctx.nav('#/home');
+    ctx.nav('#/login');
   });
 
   ctx.register('issue', async (data, target) => {
     issueFilter = target.value;
+    saveFilters();
     ctx.nav('#/mine');
+  });
+
+  ctx.register('status', async (data, target) => {
+    statusFilter = target.value;
+    saveFilters();
+    ctx.nav('#/mine');
+  });
+
+  ctx.register('update-ticket', async (data, target) => {
+    const article = target.closest('.ticket');
+    const note = article?.querySelector('[data-ref="edit-note"]')?.value || '';
+    const append = !!article?.querySelector('[data-ref="edit-append"]')?.checked;
+    const multiple = Number(article?.querySelector('[data-ref="edit-multiple"]')?.value);
+    if (!Number.isInteger(multiple) || multiple < 1 || multiple > 99) {
+      return ctx.toast('倍数需为 1–99 的整数');
+    }
+    target.disabled = true;
+    target.textContent = '保存中…';
+    try {
+      await ctx.api.updateTicket(data.id, { note, append, multiple });
+      ctx.toast('号码记录已更新');
+      ctx.nav('#/mine');
+    } finally {
+      target.disabled = false;
+      target.textContent = '保存修改';
+    }
   });
 
   ctx.register('copy-ticket', async (data) => {
@@ -374,6 +486,43 @@ export async function render(ctx) {
       await ctx.api.adminDelete(data.id);
       ctx.toast('账号及号码已删除');
       ctx.nav('#/mine');
+    });
+
+    ctx.register('admin-restore', async (data, target) => {
+      const file = node.querySelector('[data-ref="restore-file"]')?.files?.[0];
+      if (!file) return ctx.toast('请先选择备份文件');
+      if (target.dataset.armed !== '1') {
+        target.dataset.armed = '1';
+        target.textContent = '确认覆盖恢复';
+        target.style.color = 'var(--bad)';
+        return;
+      }
+      target.disabled = true;
+      target.textContent = '恢复中…';
+      try {
+        let bundle;
+        try {
+          bundle = JSON.parse(await file.text());
+        } catch {
+          throw new Error('备份文件不是合法 JSON');
+        }
+        const res = await ctx.api.restoreBackup(bundle);
+        const me = await ctx.refreshAuth().catch(() => null);
+        if (me) await ctx.loadOverview(true).catch(() => {});
+        ctx.toast(`已恢复：${res.restored.draws} 期开奖、${res.restored.users} 个账号、${res.restored.tickets} 条号码`);
+        if (!me) {
+          ctx.nav('#/login');
+          return;
+        }
+        ctx.nav('#/mine');
+      } catch (err) {
+        target.dataset.armed = '0';
+        target.textContent = '恢复备份';
+        target.style.color = '';
+        ctx.toast(err.message || '恢复失败');
+      } finally {
+        target.disabled = false;
+      }
     });
   }
 

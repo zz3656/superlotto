@@ -13,7 +13,7 @@ async function request(path, { method = 'GET', body, params, raw = false } = {})
     }
   }
   const headers = {};
-  if (body !== undefined) headers['content-type'] = 'application/json';
+  if (method !== 'GET' && method !== 'HEAD') headers['content-type'] = 'application/json';
 
   const res = await fetch(url, {
     method,
@@ -70,6 +70,7 @@ export const api = {
   /* 我的号码 */
   tickets: (params) => request('/api/tickets', { params }),
   saveTicket: (ticket) => request('/api/tickets', { method: 'POST', body: ticket }),
+  updateTicket: (id, patch) => request(`/api/tickets/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
   deleteTicket: (id) => request(`/api/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   mySummary: () => request('/api/me/summary'),
   exportUrl: () => new URL('/api/me/export.csv', location.origin).toString(),
@@ -81,4 +82,6 @@ export const api = {
   adminReset: (id, password) => request(`/api/admin/users/${id}/reset`, { method: 'POST', body: { password } }),
   adminRole: (id, role) => request(`/api/admin/users/${id}/role`, { method: 'POST', body: { role } }),
   adminDelete: (id) => request(`/api/admin/users/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  backupUrl: () => new URL('/api/admin/backup', location.origin).toString(),
+  restoreBackup: (bundle) => request('/api/admin/restore', { method: 'POST', body: bundle }),
 };
