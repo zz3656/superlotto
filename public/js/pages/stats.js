@@ -53,11 +53,11 @@ function distRows(rows, size) {
   }));
 }
 
-function buildBody(stats) {
+function buildBody(stats, cfg) {
   const size = stats.window;
   return h`<div class="stack" style="gap:var(--sp-5)">
     ${section(
-      '前区号码分布',
+      `${cfg.front.name}号码分布`,
       panel(h`<div class="stack-sm">
         ${heatGrid(stats.front.numbers, 'front', size)}
         ${legend([
@@ -87,7 +87,7 @@ function buildBody(stats) {
     )}
 
     ${section(
-      '前区和值分布',
+      `${cfg.front.name}和值分布`,
       panel(h`<div class="stack-sm">
         ${bars(stats.sum.buckets.map((b) => ({ label: b.label, value: b.count, theory: b.theory * size, extra: fmtPct(b.rate, 0) })))}
         ${legend([
@@ -111,11 +111,11 @@ function buildBody(stats) {
           ${bars(distRows(stats.odd.rows, size))}
         </div>
         <div class="stack-sm">
-          <div class="mini-title">大小比（大:小，大 = 18-35）</div>
+          <div class="mini-title">大小比（大:小，大 = ${cfg.front.bigThreshold}-${cfg.front.max}）</div>
           ${bars(distRows(stats.big.rows, size))}
         </div>
         <div class="stack-sm">
-          <div class="mini-title">三区比（1-12 : 13-24 : 25-35）</div>
+          <div class="mini-title">三区比（${cfg.front.zoneLabels}）</div>
           ${bars(
             stats.zone.rows.slice(0, 8).map((r) => ({
               label: r.label,
@@ -139,14 +139,14 @@ function buildBody(stats) {
           ${bars(stats.repeat.rows.map((r) => ({ label: `${r.k} 个`, value: r.count, extra: fmtPct(r.rate, 0) })))}
         </div>
         <div class="stack-sm">
-          <div class="mini-title">尾数分布（前区）</div>
+          <div class="mini-title">尾数分布（${cfg.front.name}）</div>
           ${bars(stats.tail.map((t) => ({ label: `尾 ${t.d}`, value: t.count, extra: fmtPct(t.rate, 0) })))}
         </div>
       </div>`
     )}
 
     ${section(
-      '后区号码分布',
+      `${cfg.back.name}号码分布`,
       panel(h`<div class="stack-sm">
         ${heatGrid(stats.back.numbers, 'back', size)}
         <div class="three-col">
@@ -174,6 +174,8 @@ function buildBody(stats) {
 }
 
 export async function render(ctx) {
+  const overview = await ctx.loadOverview();
+  const cfg = overview.game;
   const data = await ctx.api.stats(currentWindow);
   const stats = data.stats;
 
@@ -182,7 +184,7 @@ export async function render(ctx) {
       ${seg('window', WINDOWS, currentWindow)}
       <span class="faint" style="font-size:var(--fs-xs)">${shortDate(stats.fromDate)} 起</span>
     </div>
-    <div data-ref="body">${stats.empty ? panel(h`<p class="muted">还没有开奖数据，请先在开奖页同步。</p>`) : buildBody(stats)}</div>
+    <div data-ref="body">${stats.empty ? panel(h`<p class="muted">还没有开奖数据，请先在开奖页同步。</p>`) : buildBody(stats, cfg)}</div>
   </div>`);
 
   const body = node.querySelector('[data-ref="body"]');
@@ -196,7 +198,7 @@ export async function render(ctx) {
     }
     body.replaceChildren(el(h`<div class="skeleton" style="height:200px"></div>`));
     const fresh = await ctx.api.stats(currentWindow);
-    body.replaceChildren(el(fresh.stats.empty ? h`<p class="muted">没有数据</p>` : buildBody(fresh.stats)));
+    body.replaceChildren(el(fresh.stats.empty ? h`<p class="muted">没有数据</p>` : buildBody(fresh.stats, cfg)));
   });
 
   return {

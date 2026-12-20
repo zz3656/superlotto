@@ -5,6 +5,7 @@
 // 有依据。它的真实价值在于——被记录、被核对、被和随机基线对比。
 
 import { profile } from './stats.mjs';
+import { gameConfig } from './games.mjs';
 import { mulberry32 } from './generate.mjs';
 
 export const MODEL = 'comprehensive-v1';
@@ -22,8 +23,9 @@ export function seedFromIssue(issue, salt = 0) {
 }
 
 /** 单个号码的评分：0 表示中性，越大越「该出」 */
-export function scoreNumber(row, windowSize) {
-  const expected = (windowSize * 5) / 35;
+export function scoreNumber(row, windowSize, game = 'dlt') {
+  const cfg = gameConfig(game);
+  const expected = (windowSize * cfg.front.pick) / cfg.front.max;
   const overdue = row.omission / Math.max(1, row.avgGap); // >1 表示超出平均间隔
   const recent = row.count / Math.max(1, expected); // 1 表示达到理论频次
   return 0.6 * Math.min(3, overdue) + 0.4 * Math.min(3, recent);
@@ -45,25 +47,27 @@ function weightedPick(pool, weightOf, k, rand) {
   return chosen.sort((a, b) => a - b);
 }
 
-function looksReasonable(front, back) {
-  const p = profile(front, back);
-  if (p.sum < 65 || p.sum > 125) return false;
-  if (p.odd < 2 || p.odd > 3) return false;
-  if (p.big < 2 || p.big > 3) return false;
-  if (p.consecutive > 1) return false;
-  if (p.zone.filter((z) => z > 0).length < 2) return false;
-  if (p.zone.some((z) => z >= 4)) return false;
+function looksReasonable(front, back, cfg) {
+  const p = profile(front, back, cfg);
+  const t = cfg.predict;
+  if (p.sum < t.sumMin || p.sum > t.sumMax) return false;
+  if (p.odd < t.oddMin || p.odd > t.oddMax) return false;
+  if (p.big < t.bigMin || p.big > t.bigMax) return false;
+  if (p.consecutive > t.maxConsecutive) return false;
+  if (p.zone.filter((z) => z > 0).length < t.zoneMin) return false;
+  if (p.zone.some((z) => z > t.zoneMax)) return false;
   return true;
 }
 
 /**
  * 生成某一期的预测号码。
- * @param {{issue: string, ctx: ReturnType<import('./stats.mjs').statsContext>}} input
+ * @param {{issue: string, ctx: ReturnType<import('./stats.mjs').statsContext>, game?: string}} input
  */
-export function predictIssue({ issue, ctx }) {
+export function predictIssue({ issue, ctx, game = null }) {
+  const cfg = gameConfig(game || ctx?.game || 'dlt');
   const rand = mulberry32(seedFromIssue(issue));
-  const frontScore = new Map(ctx.front.map((r) => [r.n, scoreNumber(r, ctx.window)]));
-  const backScore = new Map(ctx.back.map((r) => [r.n, scoreNumber(r, ctx.window)]));
+  const frontScore = new Map(ctx.front.map((r) => [r.n, scoreNumber(r, ctx.window, cfg)]));
+  const backScore = new Map(ctx.back.map((r) => [r.n, scoreNumber(r, ctx.window, cfg)]));
 
   const frontPool = ctx.front.map((r) => r.n);
   const backPool = ctx.back.map((r) => r.n);
@@ -74,20 +78,21 @@ export function predictIssue({ issue, ctx }) {
   let back = [];
   let attempts = 0;
   for (; attempts < 800; attempts += 1) {
-    front = weightedPick(frontPool, frontWeight, 5, rand);
-    back = weightedPick(backPool, backWeight, 2, rand);
-    if (looksReasonable(front, back)) break;
+    front = weightedPick(frontPool, frontWeight, cfg.front.pick, rand);
+    back = weightedPick(backPool, backWeight, cfg.back.pick, rand);
+    if (looksReasonable(front, back, cfg)) break;
   }
 
-  const p = profile(front, back);
+  const p = profile(front, back, cfg);
   const rows = new Map(ctx.front.map((r) => [r.n, r]));
+  const mean = (ctx.window * cfg.front.pick) / cfg.front.max;
   const reasons = front
     .map((n) => {
       const r = rows.get(n);
       if (!r) return null;
       const overdue = r.omission / Math.max(1, r.avgGap);
       if (overdue >= 1.5) return `${String(n).padStart(2, '0')} 遗漏 ${r.omission} 期（超均值 ${overdue.toFixed(1)} 倍）`;
-      if (r.count >= (ctx.window * 5) / 35 * 1.3) return `${String(n).padStart(2, '0')} 近 ${ctx.window} 期出 ${r.count} 次`;
+      if (r.count >= mean * 1.3) return `${String(n).padStart(2, '0')} 近 ${ctx.window} 期出 ${r.count} 次`;
       return null;
     })
     .filter(Boolean)
@@ -95,6 +100,7 @@ export function predictIssue({ issue, ctx }) {
 
   return {
     issue,
+    game: cfg.key,
     model: MODEL,
     front,
     back,
@@ -106,19 +112,20 @@ export function predictIssue({ issue, ctx }) {
 }
 
 /** 随机基线：同期用纯随机生成若干注，用于对照模型是否只是噪声 */
-export function baselineTickets({ issue, count = 20 }) {
+export function baselineTickets({ issue, count = 20, game = 'dlt' }) {
+  const cfg = gameConfig(game);
   const out = [];
   for (let i = 0; i < count; i += 1) {
     const rand = mulberry32(seedFromIssue(issue, 1000 + i));
-    const pool = Array.from({ length: 35 }, (_, k) => k + 1);
+    const pool = Array.from({ length: cfg.front.max }, (_, k) => k + 1);
     const front = [];
-    for (let k = 0; k < 5; k += 1) {
+    for (let k = 0; k < cfg.front.pick; k += 1) {
       const idx = Math.floor(rand() * pool.length);
       front.push(pool.splice(idx, 1)[0]);
     }
-    const backPool = Array.from({ length: 12 }, (_, k) => k + 1);
+    const backPool = Array.from({ length: cfg.back.max }, (_, k) => k + 1);
     const back = [];
-    for (let k = 0; k < 2; k += 1) {
+    for (let k = 0; k < cfg.back.pick; k += 1) {
       const idx = Math.floor(rand() * backPool.length);
       back.push(backPool.splice(idx, 1)[0]);
     }

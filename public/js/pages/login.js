@@ -14,11 +14,10 @@ function formNode(ctx, state) {
       padding-top:calc(env(safe-area-inset-top, 0px) + 44px)">
     <div class="stack-sm" style="align-items:center; gap:10px; text-align:center">
       <div class="cluster" style="gap:2px; justify-content:center">
-        <span class="ball ball-front ball-lg">5</span>
-        <span class="ball ball-back ball-lg">2</span>
+        <span class="brand-mark" style="width:44px;height:44px;border-radius:12px;font-size:15px" aria-hidden="true">SL</span>
       </div>
       <div>
-        <div style="font-size:var(--fs-xl); font-weight:680; letter-spacing:-0.01em">大乐透选号台</div>
+        <div style="font-size:var(--fs-xl); font-weight:680; letter-spacing:-0.01em">SuperLotto 选号台</div>
         <div class="faint" style="font-size:var(--fs-xs)">
           ${isRegister ? '新建账号，号码按账号独立保存' : '登录后查看开奖、统计与你的号码本'}
         </div>

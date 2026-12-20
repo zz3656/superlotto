@@ -3,11 +3,11 @@ import { balls, panel, section, row, badge, notice, seg, chip, empty, profileLin
 
 export const title = '选号';
 
-const STORAGE_KEY = 'sl-pref';
+const storageKey = (game) => (game === 'dlt' ? 'sl-pref' : `sl-pref-${game}`);
 
 const STRATEGIES = [
   { key: 'random', name: '纯随机', desc: '每注等概率，和投注机「机选」完全等价。' },
-  { key: 'balanced', name: '均衡形态', desc: '和值 75–115、奇偶 2:3 或 3:2、最多 1 组连号，号码看起来不扎堆。' },
+  { key: 'balanced', name: '均衡形态', desc: '和值、奇偶、大小取该彩种历史最常见形态，号码看起来不扎堆。' },
   { key: 'hot', name: '热号优先', desc: '按统计窗口内的出现次数加权，偏向近期出现多的号码。' },
   { key: 'cold', name: '冷号回补', desc: '按出现次数反向加权，偏向近期出现少的号码。' },
   { key: 'omission', name: '遗漏优先', desc: '当前遗漏期数越大权重越高，偏向久未出现的号码。' },
@@ -23,7 +23,7 @@ const WINDOWS = [
   { value: 'all', label: '全部' },
 ];
 
-function loadPref() {
+function loadPref(game) {
   const base = {
     tab: 'single',
     strategy: 'random',
@@ -50,25 +50,29 @@ function loadPref() {
     comboBackTuo: [],
   };
   try {
-    return { ...base, ...JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') };
+    return { ...base, ...JSON.parse(localStorage.getItem(storageKey(game)) || '{}') };
   } catch {
     return base;
   }
 }
 
-let pref = loadPref();
+let pref = loadPref('dlt');
+let prefGame = 'dlt';
+let cfgRef = null;
+let lastGameKey = null;
 let results = null;
 let lastGenerateError = null;
-let comboState = null;
 
 function savePref() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(pref));
+  localStorage.setItem(storageKey(prefGame), JSON.stringify(pref));
 }
 
 const strategyOf = (key) => STRATEGIES.find((s) => s.key === key) || STRATEGIES[0];
 
 function unitCost() {
-  return (2 + (pref.append ? 1 : 0)) * (Number(pref.multiple) || 1);
+  const cfg = cfgRef || { unitPrice: 2, appendPrice: 1, append: true };
+  const unit = cfg.unitPrice + (cfg.append && pref.append ? cfg.appendPrice : 0);
+  return unit * (Number(pref.multiple) || 1);
 }
 
 function singleCost() {
@@ -151,35 +155,51 @@ function resultsBlock() {
 /* ------------------------------ 复式计算 ------------------------------ */
 
 function comboSummary() {
+  const cfg = cfgRef;
+  const isSsq = !cfg.append;
   const fd = pref.comboFrontDan;
   const ft = pref.comboFrontTuo;
-  const bd = pref.comboBackDan;
+  const bd = isSsq ? [] : pref.comboBackDan;
   const bt = pref.comboBackTuo;
-  const frontNeed = 5 - fd.length;
-  const backNeed = 2 - bd.length;
+  const fp = cfg.front.pick;
+  const bp = cfg.back.pick;
+  const fn = cfg.front.name;
+  const bn = cfg.back.name;
+  const frontNeed = fp - fd.length;
   const frontCombos = frontNeed >= 0 ? comb(ft.length, frontNeed) : 0;
-  const backCombos = backNeed >= 0 ? comb(bt.length, backNeed) : 0;
+  let backCombos;
+  if (isSsq) backCombos = bt.length;
+  else backCombos = bp - bd.length >= 0 ? comb(bt.length, bp - bd.length) : 0;
   const count = frontCombos * backCombos;
 
   const problems = [];
-  if (fd.length > 4) problems.push('前区胆码最多 4 个');
-  if (fd.length > 0 && fd.length + ft.length < 6) problems.push('前区胆码 + 拖码需 ≥ 6 个');
-  if (fd.length === 0 && ft.length < 5) problems.push('前区至少选 5 个号码');
-  if (bd.length > 1) problems.push('后区胆码最多 1 个');
-  if (bd.length === 1 && bt.length < 2) problems.push('后区胆码 + 拖码需 ≥ 2 个');
-  if (bd.length === 0 && bt.length < 2) problems.push('后区至少选 2 个号码');
+  if (fd.length > fp - 1) problems.push(`${fn}胆码最多 ${fp - 1} 个`);
+  if (fd.length > 0 && fd.length + ft.length < fp + 1) problems.push(`${fn}胆码 + 拖码需 ≥ ${fp + 1} 个`);
+  if (fd.length === 0 && ft.length < fp) problems.push(`${fn}至少选 ${fp} 个号码`);
+  if (isSsq) {
+    if (bt.length < bp) problems.push(`${bn}至少选 ${bp} 个号码`);
+  } else {
+    if (bd.length > bp - 1) problems.push(`${bn}胆码最多 ${bp - 1} 个`);
+    if (bd.length === 1 && bt.length < 2) problems.push(`${bn}胆码 + 拖码需 ≥ 2 个`);
+    if (bd.length === 0 && bt.length < bp) problems.push(`${bn}至少选 ${bp} 个号码`);
+  }
 
-  const unit = 2 + (pref.append ? 1 : 0);
-  const total = count * unit * (Number(pref.multiple) || 1);
+  const unit = cfg.unitPrice + (cfg.append && pref.append ? cfg.appendPrice : 0);
+  const mult = Number(pref.multiple) || 1;
+  const total = count * unit * mult;
+  const baseCost = count * cfg.unitPrice * mult;
   const warnings = [];
-  if (count * 2 * (Number(pref.multiple) || 1) > 20000) warnings.push('基本投注超过单张 20000 元上限');
-  if (total > 30000) warnings.push('基本 + 追加超过单张 30000 元上限');
+  if (baseCost > cfg.maxPerTicket) warnings.push(`基本投注超过单张 ${cfg.maxPerTicket} 元上限`);
+  if (cfg.append && total > cfg.maxPerTicketWithAppend) warnings.push(`基本 + 追加超过单张 ${cfg.maxPerTicketWithAppend} 元上限`);
 
   return { count, frontCombos, backCombos, total, unit, problems, warnings, valid: problems.length === 0 };
 }
 
 function comboBlock() {
   const s = comboSummary();
+  const cfg = cfgRef;
+  const isSsq = !cfg.append;
+  const bn = cfg.back.name;
   return panel(
     h`<div class="stack-sm">
       <div class="spread">
@@ -192,9 +212,11 @@ function comboBlock() {
         ${s.valid ? h`<button class="btn btn-ghost btn-sm" data-act="copy-combo">复制投注单</button>` : ''}
       </div>
       <div class="rows">
-        ${row('前区组合', s.valid ? `C(${pref.comboFrontTuo.length}, ${5 - pref.comboFrontDan.length}) = ${fmtInt(s.frontCombos)}` : '—')}
-        ${row('后区组合', s.valid ? `C(${pref.comboBackTuo.length}, ${2 - pref.comboBackDan.length}) = ${fmtInt(s.backCombos)}` : '—')}
-        ${row('单注单价', `${s.unit} 元${pref.append ? '（含追加）' : ''}`)}
+        ${row(`${cfg.front.name}组合`, s.valid ? `C(${pref.comboFrontTuo.length}, ${cfg.front.pick - pref.comboFrontDan.length}) = ${fmtInt(s.frontCombos)}` : '—')}
+        ${isSsq
+          ? row(`${bn}选择`, s.valid ? `${pref.comboBackTuo.length} 个（每注 ${cfg.back.pick} 个）= ${fmtInt(s.backCombos)}` : '—')
+          : row(`${bn}组合`, s.valid ? `C(${pref.comboBackTuo.length}, ${cfg.back.pick - pref.comboBackDan.length}) = ${fmtInt(s.backCombos)}` : '—')}
+        ${row('单注单价', `${s.unit} 元${cfg.append && pref.append ? '（含追加）' : ''}`)}
       </div>
       ${s.problems.length ? notice(h`<span>${s.problems.join('；')}</span>`, 'warn') : ''}
       ${s.warnings.length ? notice(h`<span>${s.warnings.join('；')}</span>`, 'bad') : ''}
@@ -203,27 +225,55 @@ function comboBlock() {
 }
 
 function comboTags(kind) {
-  const dan = kind === 'front' ? pref.comboFrontDan : pref.comboBackDan;
-  const tuo = kind === 'front' ? pref.comboFrontTuo : pref.comboBackTuo;
-  return h`${dan.length ? badge(`胆 ${dan.map((n) => pad2(n)).join(' ')}`, kind === 'front' ? 'front' : 'back') : ''}${badge(`拖 ${tuo.length} 个`)}`;
+  const cfg = cfgRef;
+  const isFront = kind === 'front';
+  const dan = isFront ? pref.comboFrontDan : pref.comboBackDan;
+  const tuo = isFront ? pref.comboFrontTuo : pref.comboBackTuo;
+  if (!isFront && !cfg.append) {
+    return badge(`已选 ${tuo.length} 个`, 'back');
+  }
+  const cls = isFront ? 'front' : 'back';
+  return h`${dan.length ? badge(`胆 ${dan.map((n) => pad2(n)).join(' ')}`, cls) : ''}${badge(`拖 ${tuo.length} 个`)}`;
 }
 
 function comboText() {
+  const cfg = cfgRef;
   const f = (arr) => arr.map((n) => pad2(n)).join(' ');
   const s = comboSummary();
   const parts = [];
-  if (pref.comboFrontDan.length) parts.push(`前区胆 ${f(pref.comboFrontDan)} / 拖 ${f(pref.comboFrontTuo)}`);
-  else parts.push(`前区 ${f(pref.comboFrontTuo)}`);
-  if (pref.comboBackDan.length) parts.push(`后区胆 ${f(pref.comboBackDan)} / 拖 ${f(pref.comboBackTuo)}`);
-  else parts.push(`后区 ${f(pref.comboBackTuo)}`);
-  return `${parts.join('；')}（共 ${s.count} 注，${s.total} 元${pref.append ? '，含追加' : ''}）`;
+  if (pref.comboFrontDan.length) parts.push(`${cfg.front.name}胆 ${f(pref.comboFrontDan)} / 拖 ${f(pref.comboFrontTuo)}`);
+  else parts.push(`${cfg.front.name} ${f(pref.comboFrontTuo)}`);
+  if (cfg.append) {
+    if (pref.comboBackDan.length) parts.push(`${cfg.back.name}胆 ${f(pref.comboBackDan)} / 拖 ${f(pref.comboBackTuo)}`);
+    else parts.push(`${cfg.back.name} ${f(pref.comboBackTuo)}`);
+  } else {
+    parts.push(`${cfg.back.name} ${f(pref.comboBackTuo)}`);
+  }
+  return `${parts.join('；')}（共 ${s.count} 注，${s.total} 元${cfg.append && pref.append ? '，含追加' : ''}）`;
 }
 
 /* ------------------------------ 页面 ------------------------------ */
 
 export async function render(ctx) {
   const overview = await ctx.loadOverview();
+  const cfg = overview.game;
+  cfgRef = cfg;
+  if (prefGame !== cfg.key) {
+    prefGame = cfg.key;
+    pref = loadPref(cfg.key);
+  }
+  if (lastGameKey !== cfg.key) {
+    results = null;
+    lastGenerateError = null;
+    lastGameKey = cfg.key;
+  }
   const draw = overview.latest;
+  const fp = cfg.front.pick;
+  const bp = cfg.back.pick;
+  const fn = cfg.front.name;
+  const bn = cfg.back.name;
+  const sumLo = (fp * (fp + 1)) / 2;
+  const sumHi = (fp * (2 * cfg.front.max - fp + 1)) / 2;
 
   const strat = strategyOf(pref.strategy);
 
@@ -267,14 +317,16 @@ export async function render(ctx) {
         </div>
       </div>
 
-      <div class="spread" style="min-height:44px">
-        <div class="stack-sm" style="gap:2px">
-          <span class="field-label">追加投注</span>
-          <span class="faint" style="font-size:var(--fs-2xs)">每注 +1 元，浮动奖多拿 80%</span>
-        </div>
-        <button type="button" class="switch" role="switch" aria-checked="${pref.append}" data-act="toggle-append"
-          aria-label="追加投注"></button>
-      </div>
+      ${cfg.append
+        ? h`<div class="spread" style="min-height:44px">
+            <div class="stack-sm" style="gap:2px">
+              <span class="field-label">追加投注</span>
+              <span class="faint" style="font-size:var(--fs-2xs)">每注 +1 元，浮动奖多拿 80%</span>
+            </div>
+            <button type="button" class="switch" role="switch" aria-checked="${pref.append}" data-act="toggle-append"
+              aria-label="追加投注"></button>
+          </div>`
+        : ''}
     </div>`)}
 
     <details class="disclosure">
@@ -282,43 +334,43 @@ export async function render(ctx) {
       <div class="disclosure-body">
         <div class="stack-sm">
           <div class="spread">
-            <span class="field-label">前区号码</span>
+            <span class="field-label">${fn}号码</span>
             ${seg('gridMode', [{ value: 'exclude', label: '点选排除' }, { value: 'must', label: '点选必含' }], pref.gridMode)}
           </div>
-          ${numGrid('front', 35, { stateFn: (n) => gridState('front', n) })}
+          ${numGrid('front', cfg.front.max, { stateFn: (n) => gridState('front', n) })}
         </div>
         <div class="stack-sm">
-          <span class="field-label">后区号码</span>
-          ${numGrid('back', 12, { stateFn: (n) => gridState('back', n) })}
+          <span class="field-label">${bn}号码</span>
+          ${numGrid('back', cfg.back.max, { stateFn: (n) => gridState('back', n) })}
         </div>
         <div class="stack-sm">
-          <span class="field-label">前区和值范围</span>
+          <span class="field-label">${fn}和值范围</span>
           <div class="range-row">
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="最小" value="${pref.sumMin}"
-              data-change="num" data-field="sumMin" min="15" max="165" aria-label="前区和值最小值" />
+              data-change="num" data-field="sumMin" min="${sumLo}" max="${sumHi}" aria-label="${fn}和值最小值" />
             <span class="faint">—</span>
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="最大" value="${pref.sumMax}"
-              data-change="num" data-field="sumMax" min="15" max="165" aria-label="前区和值最大值" />
+              data-change="num" data-field="sumMax" min="${sumLo}" max="${sumHi}" aria-label="${fn}和值最大值" />
           </div>
         </div>
         <div class="stack-sm">
-          <span class="field-label">奇数个数范围（前区 5 个号里）</span>
+          <span class="field-label">奇数个数范围（${fn} ${fp} 个号里）</span>
           <div class="range-row">
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="最小" value="${pref.oddMin}"
-              data-change="num" data-field="oddMin" min="0" max="5" aria-label="奇数个数最小值" />
+              data-change="num" data-field="oddMin" min="0" max="${fp}" aria-label="奇数个数最小值" />
             <span class="faint">—</span>
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="最大" value="${pref.oddMax}"
-              data-change="num" data-field="oddMax" min="0" max="5" aria-label="奇数个数最大值" />
+              data-change="num" data-field="oddMax" min="0" max="${fp}" aria-label="奇数个数最大值" />
           </div>
         </div>
         <div class="stack-sm">
           <span class="field-label">连号组数上限 / 与上期重号上限</span>
           <div class="range-row">
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="连号" value="${pref.maxConsecutive}"
-              data-change="num" data-field="maxConsecutive" min="0" max="4" aria-label="连号组数上限" />
+              data-change="num" data-field="maxConsecutive" min="0" max="${fp - 1}" aria-label="连号组数上限" />
             <span class="faint">/</span>
             <input class="input input-sm num" type="number" inputmode="numeric" placeholder="重号" value="${pref.maxRepeatLast}"
-              data-change="num" data-field="maxRepeatLast" min="0" max="5" aria-label="与上期重号个数上限" />
+              data-change="num" data-field="maxRepeatLast" min="0" max="${fp}" aria-label="与上期重号个数上限" />
           </div>
         </div>
         <button class="btn btn-quiet" data-act="reset-filters" style="align-self:flex-start">清空筛选条件</button>
@@ -342,13 +394,13 @@ export async function render(ctx) {
 
   const comboPane = h`<div class="stack" style="gap:var(--sp-4)">
     ${section(
-      '前区（选 5 个）',
+      `${fn}（选 ${fp} 个）`,
       panel(h`<div class="stack-sm">
         <div class="spread">
           <span class="field-label">点选加入</span>
           ${seg('comboFrontMode', [{ value: 'tuo', label: '拖码' }, { value: 'dan', label: '胆码' }], pref.comboFrontMode)}
         </div>
-        ${numGrid('frontCombo', 35, {
+        ${numGrid('frontCombo', cfg.front.max, {
           extraClass: 'combo',
           stateFn: (n) => (pref.comboFrontDan.includes(n) ? 'dan' : pref.comboFrontTuo.includes(n) ? 'picked' : ''),
         })}
@@ -357,13 +409,15 @@ export async function render(ctx) {
     )}
 
     ${section(
-      '后区（选 2 个）',
+      `${bn}（选 ${bp} 个）`,
       panel(h`<div class="stack-sm">
         <div class="spread">
-          <span class="field-label">点选加入</span>
-          ${seg('comboBackMode', [{ value: 'tuo', label: '拖码' }, { value: 'dan', label: '胆码' }], pref.comboBackMode)}
+          <span class="field-label">${cfg.append ? '点选加入' : `每注选 ${bp} 个，可多选`}</span>
+          ${cfg.append
+            ? seg('comboBackMode', [{ value: 'tuo', label: '拖码' }, { value: 'dan', label: '胆码' }], pref.comboBackMode)
+            : ''}
         </div>
-        ${numGrid('backCombo', 12, {
+        ${numGrid('backCombo', cfg.back.max, {
           extraClass: 'combo',
           stateFn: (n) => (pref.comboBackDan.includes(n) ? 'dan' : pref.comboBackTuo.includes(n) ? 'picked' : ''),
         })}
@@ -371,14 +425,16 @@ export async function render(ctx) {
       </div>`)
     )}
 
-    <div class="spread" style="min-height:44px">
-      <div class="stack-sm" style="gap:2px">
-        <span class="field-label">追加投注</span>
-        <span class="faint" style="font-size:var(--fs-2xs)">每注 +1 元</span>
-      </div>
-      <button type="button" class="switch" role="switch" aria-checked="${pref.append}" data-act="toggle-append"
-        aria-label="追加投注"></button>
-    </div>
+    ${cfg.append
+      ? h`<div class="spread" style="min-height:44px">
+          <div class="stack-sm" style="gap:2px">
+            <span class="field-label">追加投注</span>
+            <span class="faint" style="font-size:var(--fs-2xs)">每注 +1 元</span>
+          </div>
+          <button type="button" class="switch" role="switch" aria-checked="${pref.append}" data-act="toggle-append"
+            aria-label="追加投注"></button>
+        </div>`
+      : ''}
 
     <div data-ref="combo">${comboBlock()}</div>
 
@@ -392,7 +448,7 @@ export async function render(ctx) {
     ${pref.tab === 'single' ? singlePane : comboPane}
     <p class="footnote">
       数据窗口：最近 ${pref.window === 'all' ? '全部' : `${pref.window} 期`}。统计只描述历史，不预测未来；
-      任何策略下每注一等奖概率都是 1 / 21,425,712。
+      任何策略下每注一等奖概率都是 1 / ${fmtInt(overview.odds.total)}。
     </p>
   </div>`);
 
@@ -483,6 +539,7 @@ export async function render(ctx) {
   });
 
   ctx.register('toggle-append', async (data, target) => {
+    if (!cfg.append) return;
     pref.append = !pref.append;
     savePref();
     target.setAttribute('aria-checked', String(pref.append));
@@ -499,6 +556,10 @@ export async function render(ctx) {
       const mustKey = isFront ? 'mustFront' : 'mustBack';
       const excludeKey = isFront ? 'excludeFront' : 'excludeBack';
       if (pref.gridMode === 'must') {
+        const maxMust = isFront ? fp : bp;
+        if (!pref[mustKey].includes(n) && pref[mustKey].length >= maxMust) {
+          return ctx.toast(`${isFront ? fn : bn}必含最多 ${maxMust} 个`);
+        }
         pref[mustKey] = toggleIn(pref[mustKey], n);
         if (pref[mustKey].includes(n)) pref[excludeKey] = pref[excludeKey].filter((x) => x !== n);
       } else {
@@ -510,13 +571,14 @@ export async function render(ctx) {
       const isFront = kind === 'frontCombo';
       const danKey = isFront ? 'comboFrontDan' : 'comboBackDan';
       const tuoKey = isFront ? 'comboFrontTuo' : 'comboBackTuo';
-      const mode = isFront ? pref.comboFrontMode : pref.comboBackMode;
-      const maxDan = isFront ? 4 : 1;
+      const mode = isFront ? pref.comboFrontMode : cfg.append ? pref.comboBackMode : 'tuo';
+      const maxDan = isFront ? fp - 1 : bp - 1;
+      const danName = isFront ? fn : bn;
       if (mode === 'dan') {
         const list = pref[danKey];
         if (list.includes(n)) pref[danKey] = list.filter((x) => x !== n);
         else if (list.length < maxDan) pref[danKey] = [...list, n].sort((a, b) => a - b);
-        else return ctx.toast(isFront ? '前区胆码最多 4 个' : '后区胆码最多 1 个');
+        else return ctx.toast(`${danName}胆码最多 ${maxDan} 个`);
         if (pref[danKey].includes(n)) pref[tuoKey] = pref[tuoKey].filter((x) => x !== n);
       } else {
         pref[tuoKey] = toggleIn(pref[tuoKey], n);
@@ -574,7 +636,7 @@ export async function render(ctx) {
         count: pref.count,
         window: pref.window,
         filters,
-        append: pref.append,
+        append: cfg.append && pref.append,
         multiple: pref.multiple,
       });
       results = res;
@@ -596,7 +658,7 @@ export async function render(ctx) {
     await ctx.api.saveTicket({
       front,
       back,
-      append: pref.append,
+      append: cfg.append && pref.append,
       multiple: pref.multiple,
       issue,
     });

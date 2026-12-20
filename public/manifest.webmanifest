@@ -1,7 +1,7 @@
 {
-  "name": "大乐透选号台",
+  "name": "SuperLotto 选号台",
   "short_name": "选号台",
-  "description": "超级大乐透官方开奖数据、规则引擎、统计与选号。自托管。",
+  "description": "超级大乐透与双色球官方开奖数据、规则引擎、统计与选号。自托管。",
   "start_url": "/#/home",
   "scope": "/",
   "display": "standalone",

@@ -1,14 +1,17 @@
 // 选号生成器。所有策略只改变「号码的形态分布」，不改变中奖概率 —— 每注的
-// 中奖概率始终是 1/21,425,712，这一点在接口与界面上都必须说清楚。
+// 中奖概率始终是 1/彩种全部组合数，这一点在接口与界面上都必须说清楚。
+// 按彩种配置（server/games.mjs）计算，默认大乐透；双色球：红球 33 选 6 + 蓝球 16 选 1。
 
-import { binomialTable, TOTAL_COMBOS } from './rules.mjs';
+import { binomialTable, TOTAL_COMBOS as DLT_TOTAL_COMBOS } from './rules.mjs';
+import { TOTAL_COMBOS as SSQ_TOTAL_COMBOS } from './ssq-rules.mjs';
+import { gameConfig, unitPriceOf } from './games.mjs';
 import { profile } from './stats.mjs';
 
 const C = binomialTable(40, 40);
 
 export const STRATEGIES = [
   { key: 'random', name: '纯随机', desc: '每注等概率，和投注机「机选」完全等价。' },
-  { key: 'balanced', name: '均衡形态', desc: '和值、奇偶、大小、区间取历史最常见形态，号码看起来不扎堆。' },
+  { key: 'balanced', name: '均衡形态', desc: '和值、奇偶、大小取该彩种历史最常见形态，号码看起来不扎堆。' },
   { key: 'hot', name: '热号优先', desc: '按统计窗口内的出现次数加权，偏向近期出现多的号码。' },
   { key: 'cold', name: '冷号回补', desc: '按出现次数反向加权，偏向近期出现少的号码。' },
   { key: 'omission', name: '遗漏优先', desc: '当前遗漏期数越大权重越高，偏向「久未出现」的号码。' },
@@ -33,16 +36,6 @@ export const DEFAULT_FILTERS = {
   backSumMax: null,
 };
 
-const BALANCED_PRESET = {
-  sumMin: 75,
-  sumMax: 115,
-  oddMin: 2,
-  oddMax: 3,
-  bigMin: 2,
-  bigMax: 3,
-  maxConsecutive: 1,
-};
-
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function rand() {
@@ -52,6 +45,24 @@ export function mulberry32(seed) {
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
+}
+
+function gameOf(ctxOrGame) {
+  if (typeof ctxOrGame === 'string') return gameConfig(ctxOrGame);
+  return gameConfig(ctxOrGame?.game || 'dlt');
+}
+
+function maxFrontSum(cfg) {
+  return (cfg.front.pick * (2 * cfg.front.max - cfg.front.pick + 1)) / 2;
+}
+function minFrontSum(cfg) {
+  return (cfg.front.pick * (cfg.front.pick + 1)) / 2;
+}
+function maxBackSum(cfg) {
+  return (cfg.back.pick * (2 * cfg.back.max - cfg.back.pick + 1)) / 2;
+}
+function minBackSum(cfg) {
+  return (cfg.back.pick * (cfg.back.pick + 1)) / 2;
 }
 
 function weightedPick(pool, weightOf, k, rand) {
@@ -71,10 +82,10 @@ function weightedPick(pool, weightOf, k, rand) {
   return chosen.sort((a, b) => a - b);
 }
 
-function normalizeFilters(filters = {}, strategy = 'random') {
+function normalizeFilters(filters = {}, strategy = 'random', cfg) {
   const merged = { ...DEFAULT_FILTERS, ...filters };
   if (strategy === 'balanced') {
-    for (const [k, v] of Object.entries(BALANCED_PRESET)) {
+    for (const [k, v] of Object.entries(cfg.balanced)) {
       if (merged[k] == null) merged[k] = v;
     }
   }
@@ -91,8 +102,10 @@ function normalizeFilters(filters = {}, strategy = 'random') {
   return merged;
 }
 
-function validateNormalized(merged) {
+function validateNormalized(merged, cfg) {
   const problems = [];
+  const fn = cfg.front.name;
+  const bn = cfg.back.name;
   const checkList = (label, values, min, max, maxPicks = Infinity) => {
     if (values.some((n) => !Number.isInteger(n) || n < min || n > max)) {
       problems.push(`${label}只能包含 ${min}–${max} 的整数`);
@@ -100,29 +113,33 @@ function validateNormalized(merged) {
     if (new Set(values).size !== values.length) problems.push(`${label}有重复号码`);
     if (values.length > maxPicks) problems.push(`${label}最多 ${maxPicks} 个`);
   };
-  checkList('前区排除号码', merged.excludeFront, 1, 35);
-  checkList('前区必含号码', merged.mustFront, 1, 35, 5);
-  checkList('后区排除号码', merged.excludeBack, 1, 12);
-  checkList('后区必含号码', merged.mustBack, 1, 12, 2);
+  checkList(`${fn}排除号码`, merged.excludeFront, 1, cfg.front.max);
+  checkList(`${fn}必含号码`, merged.mustFront, 1, cfg.front.max, cfg.front.pick);
+  checkList(`${bn}排除号码`, merged.excludeBack, 1, cfg.back.max);
+  checkList(`${bn}必含号码`, merged.mustBack, 1, cfg.back.max, cfg.back.pick);
 
   const frontConflict = merged.mustFront.filter((n) => merged.excludeFront.includes(n));
-  if (frontConflict.length) problems.push(`前区号码不能同时排除和必含：${frontConflict.join(' ')}`);
+  if (frontConflict.length) problems.push(`${fn}号码不能同时排除和必含：${frontConflict.join(' ')}`);
   const backConflict = merged.mustBack.filter((n) => merged.excludeBack.includes(n));
-  if (backConflict.length) problems.push(`后区号码不能同时排除和必含：${backConflict.join(' ')}`);
-  if (35 - new Set(merged.excludeFront).size < 5) problems.push('前区排除号码过多，剩余不足 5 个');
-  if (12 - new Set(merged.excludeBack).size < 2) problems.push('后区排除号码过多，剩余不足 2 个');
+  if (backConflict.length) problems.push(`${bn}号码不能同时排除和必含：${backConflict.join(' ')}`);
+  if (cfg.front.max - new Set(merged.excludeFront).size < cfg.front.pick) {
+    problems.push(`${fn}排除号码过多，剩余不足 ${cfg.front.pick} 个`);
+  }
+  if (cfg.back.max - new Set(merged.excludeBack).size < cfg.back.pick) {
+    problems.push(`${bn}排除号码过多，剩余不足 ${cfg.back.pick} 个`);
+  }
 
   const ranges = [
-    ['sumMin', '前区和值下限', 15, 165],
-    ['sumMax', '前区和值上限', 15, 165],
-    ['oddMin', '奇数个数下限', 0, 5],
-    ['oddMax', '奇数个数上限', 0, 5],
-    ['bigMin', '大号个数下限', 0, 5],
-    ['bigMax', '大号个数上限', 0, 5],
-    ['maxConsecutive', '连号组数上限', 0, 4],
-    ['maxRepeatLast', '重号个数上限', 0, 5],
-    ['backSumMin', '后区和值下限', 3, 23],
-    ['backSumMax', '后区和值上限', 3, 23],
+    ['sumMin', `${fn}和值下限`, minFrontSum(cfg), maxFrontSum(cfg)],
+    ['sumMax', `${fn}和值上限`, minFrontSum(cfg), maxFrontSum(cfg)],
+    ['oddMin', '奇数个数下限', 0, cfg.front.pick],
+    ['oddMax', '奇数个数上限', 0, cfg.front.pick],
+    ['bigMin', '大号个数下限', 0, cfg.front.pick],
+    ['bigMax', '大号个数上限', 0, cfg.front.pick],
+    ['maxConsecutive', '连号组数上限', 0, cfg.front.pick - 1],
+    ['maxRepeatLast', '重号个数上限', 0, cfg.front.pick],
+    ['backSumMin', `${bn}和值下限`, minBackSum(cfg), maxBackSum(cfg)],
+    ['backSumMax', `${bn}和值上限`, minBackSum(cfg), maxBackSum(cfg)],
   ];
   for (const [key, label, min, max] of ranges) {
     const value = merged[key];
@@ -132,10 +149,10 @@ function validateNormalized(merged) {
     }
   }
   for (const [minKey, maxKey, label] of [
-    ['sumMin', 'sumMax', '前区和值'],
+    ['sumMin', 'sumMax', `${fn}和值`],
     ['oddMin', 'oddMax', '奇数个数'],
     ['bigMin', 'bigMax', '大号个数'],
-    ['backSumMin', 'backSumMax', '后区和值'],
+    ['backSumMin', 'backSumMax', `${bn}和值`],
   ]) {
     if (merged[minKey] != null && merged[maxKey] != null && merged[minKey] > merged[maxKey]) {
       problems.push(`${label}下限不能大于上限`);
@@ -144,26 +161,29 @@ function validateNormalized(merged) {
   return problems;
 }
 
-export function validateFilters(filters = {}, strategy = 'random') {
-  const problems = validateNormalized(normalizeFilters(filters, strategy));
+export function validateFilters(filters = {}, strategy = 'random', game = 'dlt') {
+  const cfg = gameConfig(game);
+  const problems = validateNormalized(normalizeFilters(filters, strategy, cfg), cfg);
   return { ok: problems.length === 0, problems };
 }
 
-function checkTicket(front, back, filters, last) {
+function checkTicket(front, back, filters, last, cfg) {
   const problems = [];
+  const fn = cfg.front.name;
+  const bn = cfg.back.name;
   const f = new Set(front);
   const b = new Set(back);
-  if (front.length !== 5 || f.size !== 5) problems.push('前区需 5 个不重复号码');
-  if (back.length !== 2 || b.size !== 2) problems.push('后区需 2 个不重复号码');
-  if (front.some((n) => n < 1 || n > 35)) problems.push('前区号码需在 01-35');
-  if (back.some((n) => n < 1 || n > 12)) problems.push('后区号码需在 01-12');
-  if (filters.excludeFront.some((n) => f.has(n))) problems.push('前区包含被排除的号码');
-  if (filters.excludeBack.some((n) => b.has(n))) problems.push('后区包含被排除的号码');
-  if (filters.mustFront.some((n) => !f.has(n))) problems.push('前区缺少必含号码');
-  if (filters.mustBack.some((n) => !b.has(n))) problems.push('后区缺少必含号码');
+  if (front.length !== cfg.front.pick || f.size !== cfg.front.pick) problems.push(`${fn}需 ${cfg.front.pick} 个不重复号码`);
+  if (back.length !== cfg.back.pick || b.size !== cfg.back.pick) problems.push(`${bn}需 ${cfg.back.pick} 个不重复号码`);
+  if (front.some((n) => n < 1 || n > cfg.front.max)) problems.push(`${fn}号码需在 01-${cfg.front.max}`);
+  if (back.some((n) => n < 1 || n > cfg.back.max)) problems.push(`${bn}号码需在 01-${cfg.back.max}`);
+  if (filters.excludeFront.some((n) => f.has(n))) problems.push(`${fn}包含被排除的号码`);
+  if (filters.excludeBack.some((n) => b.has(n))) problems.push(`${bn}包含被排除的号码`);
+  if (filters.mustFront.some((n) => !f.has(n))) problems.push(`${fn}缺少必含号码`);
+  if (filters.mustBack.some((n) => !b.has(n))) problems.push(`${bn}缺少必含号码`);
   if (problems.length) return { ok: false, problems };
 
-  const p = profile(front, back);
+  const p = profile(front, back, cfg);
   if (filters.sumMin != null && p.sum < filters.sumMin) problems.push(`和值 ${p.sum} 低于下限 ${filters.sumMin}`);
   if (filters.sumMax != null && p.sum > filters.sumMax) problems.push(`和值 ${p.sum} 高于上限 ${filters.sumMax}`);
   if (filters.oddMin != null && p.odd < filters.oddMin) problems.push(`奇数 ${p.odd} 个少于下限`);
@@ -171,8 +191,8 @@ function checkTicket(front, back, filters, last) {
   if (filters.bigMin != null && p.big < filters.bigMin) problems.push(`大号 ${p.big} 个少于下限`);
   if (filters.bigMax != null && p.big > filters.bigMax) problems.push(`大号 ${p.big} 个多于上限`);
   if (filters.maxConsecutive != null && p.consecutive > filters.maxConsecutive) problems.push(`连号 ${p.consecutive} 组超过上限`);
-  if (filters.backSumMin != null && p.backSum < filters.backSumMin) problems.push(`后区和值低于下限`);
-  if (filters.backSumMax != null && p.backSum > filters.backSumMax) problems.push(`后区和值高于上限`);
+  if (filters.backSumMin != null && p.backSum < filters.backSumMin) problems.push(`${bn}和值低于下限`);
+  if (filters.backSumMax != null && p.backSum > filters.backSumMax) problems.push(`${bn}和值高于上限`);
   if (filters.maxRepeatLast != null && last) {
     const prev = new Set(last.f);
     const repeat = front.filter((n) => prev.has(n)).length;
@@ -199,10 +219,12 @@ function weightFn(strategy, rows, meanCount) {
   };
 }
 
-function reasonFor(strategy, front, ctx, userFilters) {
+function reasonFor(strategy, front, ctx, userFilters, cfg) {
   const pad = (n) => String(n).padStart(2, '0');
   const parts = [];
   const label = STRATEGIES.find((s) => s.key === strategy)?.name || strategy;
+  const fn = cfg.front.name;
+  const bn = cfg.back.name;
 
   if (strategy === 'hot' || strategy === 'cold' || strategy === 'omission') {
     const rows = new Map(ctx.front.map((r) => [r.n, r]));
@@ -218,7 +240,8 @@ function reasonFor(strategy, front, ctx, userFilters) {
       .slice(0, 3);
     parts.push(`${label}：${notes.join('，')}`);
   } else if (strategy === 'balanced') {
-    parts.push('按常见形态筛选：和值 75–115、奇偶 2:3 或 3:2、最多 1 组连号');
+    const b = cfg.balanced;
+    parts.push(`按常见形态筛选：和值 ${b.sumMin}–${b.sumMax}、奇数 ${b.oddMin}–${b.oddMax} 个、大号 ${b.bigMin}–${b.bigMax} 个、最多 ${b.maxConsecutive} 组连号`);
   } else if (strategy === 'avoidLast') {
     parts.push('与上期开奖号码最多重合 1 个');
   } else if (strategy === 'custom') {
@@ -228,10 +251,10 @@ function reasonFor(strategy, front, ctx, userFilters) {
   }
 
   const extra = [];
-  if (userFilters.mustFront?.length) extra.push(`必含 ${userFilters.mustFront.map(pad).join(' ')}`);
-  if (userFilters.mustBack?.length) extra.push(`后区必含 ${userFilters.mustBack.map(pad).join(' ')}`);
-  if (userFilters.excludeFront?.length) extra.push(`前区排除 ${userFilters.excludeFront.length} 个`);
-  if (userFilters.excludeBack?.length) extra.push(`后区排除 ${userFilters.excludeBack.length} 个`);
+  if (userFilters.mustFront?.length) extra.push(`${fn}必含 ${userFilters.mustFront.map(pad).join(' ')}`);
+  if (userFilters.mustBack?.length) extra.push(`${bn}必含 ${userFilters.mustBack.map(pad).join(' ')}`);
+  if (userFilters.excludeFront?.length) extra.push(`${fn}排除 ${userFilters.excludeFront.length} 个`);
+  if (userFilters.excludeBack?.length) extra.push(`${bn}排除 ${userFilters.excludeBack.length} 个`);
   if (userFilters.sumMin != null || userFilters.sumMax != null) {
     extra.push(`和值 ${userFilters.sumMin ?? '—'}–${userFilters.sumMax ?? '—'}`);
   }
@@ -244,6 +267,14 @@ function reasonFor(strategy, front, ctx, userFilters) {
   return parts;
 }
 
+function oddsOf(cfg) {
+  return cfg.key === 'ssq' ? SSQ_TOTAL_COMBOS : DLT_TOTAL_COMBOS;
+}
+
+function formatOneIn(total) {
+  return Number(total).toLocaleString('en-US');
+}
+
 /**
  * 生成号码
  * @param {object} opts
@@ -251,18 +282,22 @@ function reasonFor(strategy, front, ctx, userFilters) {
  * @param {string} opts.strategy
  * @param {number} opts.count
  * @param {object} opts.filters
- * @param {boolean} opts.append 是否追加投注
+ * @param {boolean} opts.append 是否追加投注（仅大乐透；双色球会忽略）
  * @param {number} opts.multiple 倍数
+ * @param {string} opts.game 彩种 key；默认取 ctx.game 或 dlt
  */
-export function generate({ ctx, strategy = 'random', count = 1, filters = {}, append = false, multiple = 1, seed = null }) {
+export function generate({ ctx, strategy = 'random', count = 1, filters = {}, append = false, multiple = 1, seed = null, game = null }) {
+  const cfg = gameConfig(game || ctx?.game || 'dlt');
+  const appendOn = Boolean(cfg.append && append);
   const rand = seed == null ? Math.random : mulberry32(seed);
   const n = Math.max(1, Math.min(20, Number(count) || 1));
   const mult = Math.max(1, Math.min(99, Number(multiple) || 1));
-  const userFilters = normalizeFilters(filters, 'custom');
-  const merged = normalizeFilters(filters, strategy);
-  const problems = validateNormalized(merged);
+  const userFilters = normalizeFilters(filters, 'custom', cfg);
+  const merged = normalizeFilters(filters, strategy, cfg);
+  const problems = validateNormalized(merged, cfg);
+  const unit = unitPriceOf(cfg, appendOn);
+  const disclaimer = `策略只改变号码的形态分布，不改变中奖概率；每注一等奖概率都是 1/${formatOneIn(oddsOf(cfg))}。`;
   if (problems.length) {
-    const unit = 2 + (append ? 1 : 0);
     return {
       strategy,
       strategyName: STRATEGIES.find((s) => s.key === strategy)?.name || strategy,
@@ -271,22 +306,22 @@ export function generate({ ctx, strategy = 'random', count = 1, filters = {}, ap
       shortfall: n,
       relaxed: false,
       attempts: 0,
-      append: !!append,
+      append: appendOn,
       multiple: mult,
       unitCost: unit * mult,
       totalCost: 0,
       tickets: [],
       problems,
-      disclaimer: '策略只改变号码的形态分布，不改变中奖概率；每注一等奖概率都是 1/21,425,712。',
+      disclaimer,
     };
   }
   const frontPool = [];
-  for (let i = 1; i <= 35; i += 1) if (!merged.excludeFront.includes(i)) frontPool.push(i);
+  for (let i = 1; i <= cfg.front.max; i += 1) if (!merged.excludeFront.includes(i)) frontPool.push(i);
   const backPool = [];
-  for (let i = 1; i <= 12; i += 1) if (!merged.excludeBack.includes(i)) backPool.push(i);
+  for (let i = 1; i <= cfg.back.max; i += 1) if (!merged.excludeBack.includes(i)) backPool.push(i);
 
-  const frontWeight = weightFn(strategy, ctx.front, (ctx.window * 5) / 35);
-  const backWeight = weightFn(strategy, ctx.back, (ctx.window * 2) / 12);
+  const frontWeight = weightFn(strategy, ctx.front, (ctx.window * cfg.front.pick) / cfg.front.max);
+  const backWeight = weightFn(strategy, ctx.back, (ctx.window * cfg.back.pick) / cfg.back.max);
 
   const tickets = [];
   const seen = new Set();
@@ -304,34 +339,34 @@ export function generate({ ctx, strategy = 'random', count = 1, filters = {}, ap
       ? { ...merged, sumMin: null, sumMax: null, oddMin: null, oddMax: null, bigMin: null, bigMax: null, maxConsecutive: null, maxRepeatLast: null, backSumMin: null, backSumMax: null }
       : merged;
 
-    let front = weightedPick(frontPool, frontWeight, 5, rand);
+    let front = weightedPick(frontPool, frontWeight, cfg.front.pick, rand);
     const missing = merged.mustFront.filter((m) => !front.includes(m));
     if (missing.length) {
-      const keep = front.filter((x) => !merged.mustFront.includes(x)).slice(0, 5 - merged.mustFront.length);
+      const keep = front.filter((x) => !merged.mustFront.includes(x)).slice(0, cfg.front.pick - merged.mustFront.length);
       front = [...new Set([...merged.mustFront, ...keep])].sort((a, b) => a - b);
     }
-    let back = weightedPick(backPool, backWeight, 2, rand);
+    let back = weightedPick(backPool, backWeight, cfg.back.pick, rand);
     const missingBack = merged.mustBack.filter((m) => !back.includes(m));
     if (missingBack.length) {
-      const keep = back.filter((x) => !merged.mustBack.includes(x)).slice(0, 2 - merged.mustBack.length);
+      const keep = back.filter((x) => !merged.mustBack.includes(x)).slice(0, cfg.back.pick - merged.mustBack.length);
       back = [...new Set([...merged.mustBack, ...keep])].sort((a, b) => a - b);
     }
 
     const key = `${front.join(',')}|${back.join(',')}`;
     if (seen.has(key)) continue;
-    const check = checkTicket(front, back, activeFilters, ctx.last);
+    const check = checkTicket(front, back, activeFilters, ctx.last, cfg);
     if (!check.ok) continue;
     seen.add(key);
     tickets.push({
       front,
       back,
       profile: check.profile,
-      reasons: reasonFor(strategy, front, ctx, userFilters),
+      reasons: reasonFor(strategy, front, ctx, userFilters, cfg),
     });
   }
 
-  const unit = 2 + (append ? 1 : 0);
   return {
+    game: cfg.key,
     strategy,
     strategyName: STRATEGIES.find((s) => s.key === strategy)?.name || strategy,
     count: tickets.length,
@@ -339,57 +374,85 @@ export function generate({ ctx, strategy = 'random', count = 1, filters = {}, ap
     shortfall: Math.max(0, n - tickets.length),
     relaxed,
     attempts,
-    append: !!append,
+    append: appendOn,
     multiple: mult,
     unitCost: unit * mult,
     totalCost: tickets.length * unit * mult,
     tickets,
-    disclaimer: '策略只改变号码的形态分布，不改变中奖概率；每注一等奖概率都是 1/21,425,712。',
+    disclaimer,
   };
 }
 
 /* ---------- 复式 / 胆拖 计算器 ---------- */
 
-export function combinationCount({ frontDan = [], frontTuo = [], backDan = [], backTuo = [] }) {
+/**
+ * 复式/胆拖注数。
+ * - 大乐透：前区 5 个（可 1-4 胆 + 拖，总数 ≥6）、后区 2 个（可 1 胆 + 拖 ≥2）
+ * - 双色球：红球 6 个（可 1-5 胆 + 拖，胆+拖 ≥7），蓝球直接选 1 个或多个（无蓝球胆码）
+ */
+export function combinationCount({ frontDan = [], frontTuo = [], backDan = [], backTuo = [], game = 'dlt' }) {
+  const cfg = gameConfig(game);
   const d = frontDan.length;
   const t = frontTuo.length;
   const bd = backDan.length;
   const bt = backTuo.length;
   const problems = [];
+  const fn = cfg.front.name;
+  const bn = cfg.back.name;
+  const fp = cfg.front.pick;
+  const bp = cfg.back.pick;
 
-  if (d > 4) problems.push('前区胆码最多 4 个');
-  if (d > 0 && d + t < 6) problems.push('前区胆码 + 拖码需 ≥ 6 个');
-  if (d === 0 && t < 5) problems.push('前区号码至少 5 个');
-  if (t < 5 - d) problems.push('前区拖码不足');
-  if (bd > 1) problems.push('后区胆码最多 1 个');
-  if (bd + bt < 2) problems.push('后区号码至少 2 个');
-  if (bd === 1 && bt < 2) problems.push('后区胆码拖码需 ≥ 2 个');
+  if (d > fp - 1) problems.push(`${fn}胆码最多 ${fp - 1} 个`);
+  if (d > 0 && d + t < fp + 1) problems.push(`${fn}胆码 + 拖码需 ≥ ${fp + 1} 个`);
+  if (d === 0 && t < fp) problems.push(`${fn}号码至少 ${fp} 个`);
+  if (t < fp - d) problems.push(`${fn}拖码不足`);
+
+  if (cfg.append) {
+    if (bd > bp - 1) problems.push(`${bn}胆码最多 ${bp - 1} 个`);
+    if (bd + bt < bp) problems.push(`${bn}号码至少 ${bp} 个`);
+    if (bd === bp - 1 && bt < 2) problems.push(`${bn}胆码拖码需 ≥ 2 个`);
+  } else {
+    // 双色球：蓝球不支持胆码
+    if (bd > 0) problems.push(`${bn}不支持胆码，直接选号码即可`);
+    if (bt < bp) problems.push(`${bn}至少选 ${bp} 个`);
+  }
 
   const frontOverlap = frontDan.filter((n) => frontTuo.includes(n));
-  if (frontOverlap.length) problems.push('前区胆码与拖码重复');
+  if (frontOverlap.length) problems.push(`${fn}胆码与拖码重复`);
   const backOverlap = backDan.filter((n) => backTuo.includes(n));
-  if (backOverlap.length) problems.push('后区胆码与拖码重复');
+  if (backOverlap.length) problems.push(`${bn}胆码与拖码重复`);
 
   if (problems.length) return { valid: false, problems, count: 0 };
 
-  const frontCombos = C(t, 5 - d);
-  const backCombos = C(bt, 2 - bd);
+  const frontCombos = C(t, fp - d);
+  let backCombos;
+  if (cfg.append) backCombos = C(bt, bp - bd);
+  else backCombos = C(bt, bp);
   const count = frontCombos * backCombos;
   return { valid: true, problems: [], count, frontCombos, backCombos };
 }
 
-export function ticketCost({ count, append = false, multiple = 1 }) {
+export function ticketCost({ count, append = false, multiple = 1, game = 'dlt' }) {
+  const cfg = gameConfig(game);
+  const appendOn = Boolean(cfg.append && append);
   const mult = Math.max(1, Math.min(99, Number(multiple) || 1));
-  const unit = 2 + (append ? 1 : 0);
+  const unit = unitPriceOf(cfg, appendOn);
   const total = count * unit * mult;
-  const base = count * 2 * mult;
-  const appendPart = append ? count * 1 * mult : 0;
+  const base = count * cfg.unitPrice * mult;
+  const appendPart = appendOn ? count * cfg.appendPrice * mult : 0;
   const warnings = [];
-  if (base > 20000) warnings.push('单张彩票基本投注金额超过 20000 元上限');
-  if (total > 30000) warnings.push('单张彩票基本投注 + 追加投注金额超过 30000 元上限');
+  if (base > cfg.maxPerTicket) warnings.push(`单张彩票基本投注金额超过 ${cfg.maxPerTicket} 元上限`);
+  if (appendOn && total > cfg.maxPerTicketWithAppend) {
+    warnings.push(`单张彩票基本投注 + 追加投注金额超过 ${cfg.maxPerTicketWithAppend} 元上限`);
+  }
+  if (!appendOn && total > cfg.maxPerTicket) {
+    const msg = `单张彩票投注金额超过 ${cfg.maxPerTicket} 元上限`;
+    if (!warnings.includes(msg) && !warnings.length) warnings.push(msg);
+  }
   return { unit, multiple: mult, count, base, appendPart, total, warnings };
 }
 
-export function singleTicketOdds() {
-  return { total: TOTAL_COMBOS, firstPrize: 1 / TOTAL_COMBOS, oneIn: TOTAL_COMBOS };
+export function singleTicketOdds(game = 'dlt') {
+  const total = oddsOf(gameConfig(game));
+  return { total, firstPrize: 1 / total, oneIn: total };
 }

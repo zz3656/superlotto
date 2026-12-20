@@ -46,7 +46,8 @@ function statusBadge(t) {
     <span class="faint">${t.result.frontHit}+${t.result.backHit}</span></span>`;
 }
 
-function ticketRow(t) {
+function ticketRow(t, cfg = { append: true }) {
+  const canAppend = Boolean(cfg.append);
   const amount = t.result?.won ? t.result.amount : 0;
   const muted = amount ? 'var(--good)' : 'var(--ink-3)';
   return h`<article class="ticket" data-id="${t.id}">
@@ -70,7 +71,7 @@ function ticketRow(t) {
       </span>
     </div>
     <details class="disclosure ticket-edit">
-      <summary>编辑备注 / 追加 / 倍数</summary>
+      <summary>${canAppend ? '编辑备注 / 追加 / 倍数' : '编辑备注 / 倍数'}</summary>
       <div class="disclosure-body">
         <div class="stack-sm">
           <label class="field">
@@ -79,11 +80,13 @@ function ticketRow(t) {
               value="${t.note || ''}" placeholder="如：彩票站机选 / 自选号" />
           </label>
           <div class="cluster" style="gap:10px">
-            <label class="cluster" style="gap:6px; min-height:44px; cursor:pointer">
-              <input type="checkbox" data-ref="edit-append" ${t.append ? 'checked' : ''}
-                style="accent-color:var(--ink); width:18px; height:18px" />
-              <span style="font-size:var(--fs-sm)">追加投注（每注 +1 元）</span>
-            </label>
+            ${canAppend
+              ? h`<label class="cluster" style="gap:6px; min-height:44px; cursor:pointer">
+                  <input type="checkbox" data-ref="edit-append" ${t.append ? 'checked' : ''}
+                    style="accent-color:var(--ink); width:18px; height:18px" />
+                  <span style="font-size:var(--fs-sm)">追加投注（每注 +1 元）</span>
+                </label>`
+              : ''}
             <label class="cluster" style="gap:6px">
               <span class="field-label">倍数</span>
               <input class="input input-sm num" data-ref="edit-multiple" type="number" inputmode="numeric"
@@ -91,7 +94,7 @@ function ticketRow(t) {
             </label>
             <button class="btn btn-primary btn-sm" data-act="update-ticket" data-id="${t.id}">保存修改</button>
           </div>
-          <span class="faint" style="font-size:var(--fs-2xs)">修改追加或倍数会按新成本重新计算投入与中奖金额。</span>
+          <span class="faint" style="font-size:var(--fs-2xs)">${canAppend ? '修改追加或倍数会按新成本重新计算投入与中奖金额。' : '修改倍数会按新成本重新计算投入与中奖金额。'}</span>
         </div>
       </div>
     </details>
@@ -227,6 +230,7 @@ export async function render(ctx) {
     };
   }
 
+  const cfg = overview.game;
   const [summaryRes, ticketsRes] = await Promise.all([
     ctx.api.mySummary(),
     ctx.api.tickets({ issue: issueFilter, status: statusFilter }),
@@ -249,7 +253,7 @@ export async function render(ctx) {
   );
 
   const list = items.length
-    ? h`<div>${items.map((t) => ticketRow(t))}</div>`
+    ? h`<div>${items.map((t) => ticketRow(t, cfg))}</div>`
     : panel(
         empty(
           '这一档还没有号码',
@@ -308,10 +312,10 @@ export async function render(ctx) {
         </div>
         ${list}
       </div>`,
-      `${items.length} 注`
+      `${cfg.short} · ${items.length} 注`
     )}
 
-    ${section('中奖记录', winsBlock(wins), wins?.length ? `最近 ${wins.length} 条` : '')}
+    ${section('中奖记录', winsBlock(wins), wins?.length ? `${cfg.short} · 最近 ${wins.length} 条` : '')}
 
     <details class="disclosure">
       <summary>账号设置</summary>
@@ -367,7 +371,7 @@ export async function render(ctx) {
   ctx.register('update-ticket', async (data, target) => {
     const article = target.closest('.ticket');
     const note = article?.querySelector('[data-ref="edit-note"]')?.value || '';
-    const append = !!article?.querySelector('[data-ref="edit-append"]')?.checked;
+    const appendEl = article?.querySelector('[data-ref="edit-append"]');
     const multiple = Number(article?.querySelector('[data-ref="edit-multiple"]')?.value);
     if (!Number.isInteger(multiple) || multiple < 1 || multiple > 99) {
       return ctx.toast('倍数需为 1–99 的整数');
@@ -375,7 +379,9 @@ export async function render(ctx) {
     target.disabled = true;
     target.textContent = '保存中…';
     try {
-      await ctx.api.updateTicket(data.id, { note, append, multiple });
+      const patch = { note, multiple };
+      if (appendEl) patch.append = !!appendEl.checked;
+      await ctx.api.updateTicket(data.id, patch);
       ctx.toast('号码记录已更新');
       ctx.nav('#/mine');
     } finally {
@@ -509,7 +515,9 @@ export async function render(ctx) {
         const res = await ctx.api.restoreBackup(bundle);
         const me = await ctx.refreshAuth().catch(() => null);
         if (me) await ctx.loadOverview(true).catch(() => {});
-        ctx.toast(`已恢复：${res.restored.draws} 期开奖、${res.restored.users} 个账号、${res.restored.tickets} 条号码`);
+        ctx.toast(
+          `已恢复：大乐透 ${res.restored.draws} 期、双色球 ${res.restored.ssqDraws ?? 0} 期、${res.restored.users} 个账号、${res.restored.tickets} 条号码`
+        );
         if (!me) {
           ctx.nav('#/login');
           return;
@@ -529,6 +537,6 @@ export async function render(ctx) {
   return {
     node,
     title: '我的',
-    sub: `${user.username} · ${summary.count} 注 · 净额 ${summary.net > 0 ? '+' : summary.net < 0 ? '−' : ''}${fmtInt(Math.abs(summary.net))} 元`,
+    sub: `${cfg.short} · ${user.username} · ${summary.count} 注 · 净额 ${summary.net > 0 ? '+' : summary.net < 0 ? '−' : ''}${fmtInt(Math.abs(summary.net))} 元`,
   };
 }

@@ -278,6 +278,7 @@ test('HTTP API：登录墙、JSON 校验、账号隔离、管理员、验票、�
     assert.equal(backup.data.format, 'superlotto-backup');
     assert.equal(backup.data.formatVersion, 1);
     assert.equal(backup.data.data.draws.length, health.data.draws);
+    assert.ok(Array.isArray(backup.data.data.ssqDraws) && backup.data.data.ssqDraws.length > 1000, '备份包含双色球开奖');
     assert.ok(backup.data.data.users.length >= 1);
     assert.equal('sessions' in backup.data.data, false, '备份不应包含会话');
     assert.equal(backup.data.data.tickets.length, 0);
@@ -298,13 +299,73 @@ test('HTTP API：登录墙、JSON 校验、账号隔离、管理员、验票、�
     assert.equal(brokenRestore.status, 400);
     assert.match(brokenRestore.data.error, /开奖记录/);
 
+    const brokenSsq = structuredClone(backup.data);
+    brokenSsq.data.ssqDraws[0].b = [1, 2];
+    const brokenSsqRestore = await admin.post('/api/admin/restore', brokenSsq);
+    assert.equal(brokenSsqRestore.status, 400);
+    assert.match(brokenSsqRestore.data.error, /双色球开奖记录/);
+
     const restored = await admin.post('/api/admin/restore', backup.data);
     assert.equal(restored.status, 200);
     assert.equal(restored.data.restored.draws, health.data.draws);
+    assert.equal(restored.data.restored.ssqDraws, backup.data.data.ssqDraws.length);
     assert.equal(restored.data.restored.users, backup.data.data.users.length);
     assert.equal(restored.data.restored.tickets, 0);
     assert.equal((await admin.get('/api/tickets')).data.items.length, 0, '恢复后标记号码应被覆盖掉');
     assert.equal((await admin.get('/api/auth/me')).data.user.username, 'admin01', '恢复后管理员会话保留');
+
+    // 双色球：概览 / 选号 / 验票 / 我的号码（按彩种隔离）/ 导出 / 预测
+    const ssqOverview = await admin.get('/api/overview?game=ssq');
+    assert.equal(ssqOverview.status, 200);
+    assert.equal(ssqOverview.data.game.key, 'ssq');
+    assert.equal(ssqOverview.data.latest.front.length, 6);
+    assert.equal(ssqOverview.data.latest.back.length, 1);
+    assert.equal(ssqOverview.data.games.length, 2);
+
+    const ssqGen = await admin.post('/api/generate?game=ssq', { strategy: 'random', count: 2, window: 100 });
+    assert.equal(ssqGen.status, 200);
+    assert.equal(ssqGen.data.tickets.length, 2);
+    assert.equal(ssqGen.data.totalCost, 4);
+    assert.equal(ssqGen.data.tickets[0].front.length, 6);
+    assert.equal(ssqGen.data.tickets[0].back.length, 1);
+
+    const ssqLatest = ssqOverview.data.latest;
+    const ssqEval = await admin.post('/api/evaluate?game=ssq', {
+      issue: ssqLatest.issue,
+      items: [{ front: ssqLatest.front, back: ssqLatest.back, multiple: 2 }],
+    });
+    assert.equal(ssqEval.status, 200);
+    assert.equal(ssqEval.data.items[0].result.won, true);
+    assert.equal(ssqEval.data.items[0].result.level, 1);
+    assert.equal(
+      ssqEval.data.items[0].result.amount,
+      ssqLatest.prizes.find((p) => p.name === '一等奖').amount * 2
+    );
+
+    const ssqSaved = await admin.post('/api/tickets?game=ssq', {
+      front: ssqLatest.front,
+      back: ssqLatest.back,
+      issue: ssqLatest.issue,
+    });
+    assert.equal(ssqSaved.status, 200);
+    assert.equal(ssqSaved.data.ticket.game, 'ssq');
+    assert.equal((await admin.post('/api/tickets?game=ssq', { front: ssqLatest.front, back: ssqLatest.back, issue: ssqLatest.issue })).status, 409);
+    assert.equal((await admin.get('/api/tickets?game=ssq')).data.items.length, 1);
+    assert.equal((await admin.get('/api/tickets')).data.items.length, 0, '号码按彩种隔离');
+
+    const ssqCsv = await admin.get('/api/me/export.csv?game=ssq');
+    assert.match(ssqCsv.data, /期号,开奖日期,红球,蓝球/);
+
+    const ssqPred = await admin.get('/api/predictions?game=ssq');
+    assert.equal(ssqPred.status, 200);
+    assert.equal(ssqPred.data.game, 'ssq');
+    assert.ok(ssqPred.data.items.length >= 1);
+    assert.equal(ssqPred.data.items[0].front.length, 6);
+    assert.equal(ssqPred.data.items[0].back.length, 1);
+
+    const ssqRulesRes = await admin.get('/api/rules?game=ssq');
+    assert.equal(ssqRulesRes.status, 200);
+    assert.equal(ssqRulesRes.data.rules.totalCombos, 17721088);
 
     // 退出登录
     assert.equal((await admin.post('/api/auth/logout', {})).status, 200);

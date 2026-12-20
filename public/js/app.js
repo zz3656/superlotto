@@ -1,5 +1,5 @@
 // 应用外壳：路由、全局状态、动作分发、登录态。
-import { api, setUnauthorizedHandler } from './api.js';
+import { api, setUnauthorizedHandler, getGame, setGame } from './api.js';
 import * as util from './util.js';
 import * as ui from './ui.js';
 import { h, el, esc } from './util.js';
@@ -42,11 +42,13 @@ const subEl = document.getElementById('page-sub');
 const toastEl = document.getElementById('toast');
 const tabbar = document.getElementById('tabbar');
 const userChip = document.getElementById('user-chip');
+const gameSelect = document.getElementById('game-select');
 
 const state = {
   overview: null,
   user: null,
   auth: null,
+  game: getGame(),
   busy: false,
 };
 
@@ -195,6 +197,7 @@ async function render() {
   }
   document.body.classList.toggle('app-login', page === 'login');
   document.body.classList.remove('app-booting');
+  if (gameSelect) gameSelect.value = state.game;
 
   ctx.setTitle(mod.title || '大乐透选号台', '');
   view.replaceChildren(
@@ -298,9 +301,21 @@ document.addEventListener('click', async (event) => {
 
 window.addEventListener('hashchange', render);
 
+if (gameSelect) {
+  gameSelect.value = state.game;
+  gameSelect.addEventListener('change', () => {
+    state.game = setGame(gameSelect.value);
+    state.overview = null;
+    toast(state.game === 'ssq' ? '已切换到 双色球' : '已切换到 大乐透', 1200);
+    if (location.hash.startsWith('#/draw/')) location.hash = '#/home';
+    else render();
+  });
+}
+
 /* ------------------------------ 启动 ------------------------------ */
 
 (async function boot() {
+  state.game = getGame();
   try {
     const me = await api.authMe();
     state.auth = me.auth;

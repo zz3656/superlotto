@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>大乐透选号台</title>
-    <meta name="description" content="超级大乐透官方开奖数据、规则引擎、统计与选号。自托管，不承诺中奖。" />
+    <title>SuperLotto 选号台</title>
+    <meta name="description" content="超级大乐透与双色球官方开奖数据、规则引擎、统计与选号。自托管，不承诺中奖。" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141a20" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -29,11 +29,8 @@
     <div class="app">
       <nav class="tabbar" id="tabbar" aria-label="主导航">
         <div class="sidebar-brand">
-          <span class="cluster" style="gap:3px">
-            <span class="ball ball-front" style="--size:22px">5</span>
-            <span class="ball ball-back" style="--size:22px">2</span>
-          </span>
-          <span class="sidebar-brand-text">大乐透选号台</span>
+          <span class="brand-mark" aria-hidden="true">SL</span>
+          <span class="sidebar-brand-text">SuperLotto 选号台</span>
         </div>
 
         <a class="tab" href="#/home" data-tab="home" aria-current="page">
@@ -85,9 +82,13 @@
       <div class="content">
         <header class="topbar">
           <div style="flex: 1; min-width: 0">
-            <div class="topbar-title" id="page-title">大乐透选号台</div>
+            <div class="topbar-title" id="page-title">SuperLotto 选号台</div>
             <span class="topbar-sub" id="page-sub"></span>
           </div>
+          <select class="game-select" id="game-select" aria-label="切换彩种">
+            <option value="dlt">大乐透</option>
+            <option value="ssq">双色球</option>
+          </select>
           <button class="chip chip-user" id="user-chip" data-global="user" data-state="out" aria-label="登录或注册">登录</button>
           <button class="icon-btn" data-global="theme" aria-label="切换主题" title="切换主题（跟随系统 / 浅色 / 深色）">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">

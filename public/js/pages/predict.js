@@ -149,7 +149,7 @@ export async function render(ctx) {
     ${section('模型 vs 随机 vs 理论', compareBlock(data), data.summary.drawn ? `${data.summary.drawn} 期样本` : '还没有样本')}
     ${section('历史核对', historyBlock(data.items), `${data.items.length} 期`)}
     ${notice(
-      h`<span><strong>这是一场对照实验，不是预测能力。</strong>每期开奖相互独立，任何模型都无法提高中奖概率（一等奖始终 1/21,425,712）。
+      h`<span><strong>这是一场对照实验，不是预测能力。</strong>每期开奖相互独立，任何模型都无法提高中奖概率（一等奖始终 1/${fmtInt(data.odds?.total || 0)}）。
       号码在开奖前冻结、开奖后核对，旁边的随机基线就是用来验证结果是否只是运气——样本越多，模型越会收敛到和随机一样。</span>`
     )}
   </div>`);

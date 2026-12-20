@@ -33,20 +33,25 @@ function latestBlock(overview) {
     return panel(
       h`<div class="stack-sm">
         <div class="empty-title">还没有开奖数据</div>
-        <p class="empty-desc muted">点右上角同步按钮从中国体彩网拉取官方开奖结果。</p>
+        <p class="empty-desc muted">点下方同步按钮从官方接口拉取开奖结果。</p>
       </div>`
     );
   }
 
+  const cfg = overview.game || {};
   const pool = overview.pool;
-  const ratio = Math.min(1, (pool.amount || 0) / POOL_SCALE);
-  const gapToTick = POOL_TICK - (pool.amount || 0);
+  const scale = pool.scale || POOL_SCALE;
+  const threshold = pool.threshold || POOL_TICK;
+  const ratio = Math.min(1, (pool.amount || 0) / scale);
+  const gapToTick = threshold - (pool.amount || 0);
+  const tickUnit = cfg.key === 'ssq' ? '特别规定' : '档';
+  const thresholdYi = Number((threshold / 1e8).toFixed(2));
   const poolNote = pool.high
-    ? `已达 8 亿档 · 三至七等奖按上浮档计付`
-    : `距 8 亿档还差 ${fmtYi(Math.max(0, gapToTick))} 亿元`;
+    ? pool.note
+    : `距 ${thresholdYi} 亿${tickUnit}还差 ${fmtYi(Math.max(0, gapToTick))} 亿元`;
 
-  const floating = draw.prizes.filter((p) => p.name.startsWith('一等奖') || p.name.startsWith('二等奖'));
-  const fixed = draw.prizes.filter((p) => /^[三四五六七]等奖$/.test(p.name));
+  const floating = draw.prizes.filter((p) => p.floating);
+  const fixed = draw.prizes.filter((p) => !p.floating);
 
   return panel(
     h`<div class="stack">
@@ -55,7 +60,7 @@ function latestBlock(overview) {
           <span style="font-weight:650" class="num">第 ${draw.issue} 期</span>
           <span class="faint">${shortDate(draw.date)} ${draw.weekday}</span>
         </div>
-        ${badge(draw.ruleset === 'v2026' ? '7 奖级' : draw.ruleset === 'v2019' ? '9 奖级' : '6 奖级')}
+        ${badge(draw.levelLabel || `${(draw.prizes || []).length} 奖级`)}
       </div>
 
       ${balls(draw.front, draw.back, { size: 'lg', animate: true })}
@@ -72,14 +77,14 @@ function latestBlock(overview) {
 
       <div class="stack-sm" style="gap:6px">
         <div class="spread">
-          <span class="metric-label">本期奖池（开奖前）</span>
-          ${pool.high ? badge('≥ 8 亿', 'warn') : badge('< 8 亿')}
+          <span class="metric-label">${pool.label || '本期奖池（开奖前）'}</span>
+          ${pool.high ? badge(pool.badge || '≥ 8 亿', 'warn') : badge(pool.badge || '< 8 亿')}
         </div>
         <div class="metric">
           <span class="metric-value">${fmtYi(pool.amount)}</span>
           <span class="metric-unit">亿元</span>
         </div>
-        ${meter(ratio, { high: pool.high, tick: POOL_TICK / POOL_SCALE, label: poolNote })}
+        ${meter(ratio, { high: pool.high, tick: threshold / scale, label: poolNote })}
         <span class="faint" style="font-size:var(--fs-xs)">${poolNote}</span>
       </div>
 
@@ -110,8 +115,6 @@ function latestBlock(overview) {
 function nextBlock(overview) {
   const next = overview.nextDraw;
   if (!next) return '';
-  const afterPool = overview.latest?.poolAfter;
-  const gap = afterPool != null ? 800000000 - afterPool : null;
   return panel(
     h`<div class="stack-sm">
       <div class="spread">
@@ -126,10 +129,8 @@ function nextBlock(overview) {
         <span class="faint">·</span>
         <span class="faint">当日 ${next.saleCutoff} 停售</span>
       </div>
-      ${afterPool != null
-        ? h`<div class="faint" style="font-size:var(--fs-xs)">
-            上期开奖后奖池 ${fmtYi(afterPool)} 亿元${gap > 0 ? ` · 距 8 亿档还差 ${fmtYi(gap)} 亿元` : ' · 已达 8 亿档'}
-          </div>`
+      ${overview.poolHint
+        ? h`<div class="faint" style="font-size:var(--fs-xs)">${overview.poolHint}</div>`
         : ''}
     </div>`
   );
@@ -154,25 +155,32 @@ function recentBlock(items) {
   );
 }
 
-function parseQuickNumbers(input) {
+function quickPlaceholder(cfg) {
+  const front = Array.from({ length: cfg.front.pick }, (_, i) => String(i + 1).padStart(2, '0'));
+  const back = Array.from({ length: cfg.back.pick }, (_, i) => String(i + 1).padStart(2, '0'));
+  return `${front.join(' ')} + ${back.join(' ')}`;
+}
+
+function parseQuickNumbers(input, cfg) {
   const text = String(input || '').trim();
   if (!text) return { error: '请输入一注号码' };
   const groups = text.split(/[+＋|｜]/).map((part) => (part.match(/\d+/g) || []).map(Number));
   let front;
   let back;
+  const total = cfg.front.pick + cfg.back.pick;
   if (groups.length === 2) {
     [front, back] = groups;
-  } else if (groups.length === 1 && groups[0].length === 7) {
-    front = groups[0].slice(0, 5);
-    back = groups[0].slice(5);
+  } else if (groups.length === 1 && groups[0].length === total) {
+    front = groups[0].slice(0, cfg.front.pick);
+    back = groups[0].slice(cfg.front.pick);
   } else {
-    return { error: '格式应为前区 5 个号 + 后区 2 个号，例如 01 02 03 04 05 + 06 07' };
+    return { error: `格式应为${cfg.front.name} ${cfg.front.pick} 个号 + ${cfg.back.name} ${cfg.back.pick} 个号，例如 ${quickPlaceholder(cfg)}` };
   }
-  if (front.length !== 5 || new Set(front).size !== 5 || front.some((n) => n < 1 || n > 35)) {
-    return { error: '前区需要 5 个 01–35 之间不重复的号码' };
+  if (front.length !== cfg.front.pick || new Set(front).size !== cfg.front.pick || front.some((n) => n < 1 || n > cfg.front.max)) {
+    return { error: `${cfg.front.name}需要 ${cfg.front.pick} 个 01–${cfg.front.max} 之间不重复的号码` };
   }
-  if (back.length !== 2 || new Set(back).size !== 2 || back.some((n) => n < 1 || n > 12)) {
-    return { error: '后区需要 2 个 01–12 之间不重复的号码' };
+  if (back.length !== cfg.back.pick || new Set(back).size !== cfg.back.pick || back.some((n) => n < 1 || n > cfg.back.max)) {
+    return { error: `${cfg.back.name}需要 ${cfg.back.pick} 个 01–${cfg.back.max} 之间不重复的号码` };
   }
   return { front: front.sort((a, b) => a - b), back: back.sort((a, b) => a - b) };
 }
@@ -180,6 +188,8 @@ function parseQuickNumbers(input) {
 function quickCheckBlock(overview) {
   const draw = overview.latest;
   if (!draw) return '';
+  const cfg = overview.game;
+  const placeholder = quickPlaceholder(cfg);
   return panel(
     h`<div class="stack-sm">
       <div class="spread">
@@ -187,11 +197,11 @@ function quickCheckBlock(overview) {
         <span class="faint" style="font-size:var(--fs-xs)">对照第 ${draw.issue} 期开奖号码</span>
       </div>
       <p class="faint" style="font-size:var(--fs-xs); margin:0">
-        输入或粘贴一注号码（如 01 02 03 04 05 + 06 07），立即核对是否中奖，不保存。
+        输入或粘贴一注号码（如 ${placeholder}），立即核对是否中奖，不保存。
       </p>
       <div class="cluster" style="gap:8px">
-        <input class="input input-sm" data-ref="quick-input" placeholder="01 02 03 04 05 + 06 07"
-          inputmode="numeric" maxlength="60" aria-label="输入要核对的号码"
+        <input class="input input-sm" data-ref="quick-input" placeholder="${placeholder}"
+          inputmode="numeric" maxlength="80" aria-label="输入要核对的号码"
           style="flex:1; min-width:190px" />
         <button class="btn btn-ghost btn-sm" data-act="quick-check">核对</button>
       </div>
@@ -259,7 +269,7 @@ export async function render(ctx) {
         </div>
         <span class="faint" style="font-size:var(--fs-xs)">${autoSyncLine}</span>
         <span class="faint" style="font-size:var(--fs-xs)">
-          共 ${fmtInt(stats.draws)} 期 · 数据源：中国体彩网官方接口 · 每注一等奖概率 ${fmtOneIn(overview.odds.oneIn)}
+          共 ${fmtInt(stats.draws)} 期 · 数据源：${overview.game.key === 'ssq' ? '中国福利彩票官网（cwl.gov.cn）' : '中国体彩网官方接口'} · 每注一等奖概率 ${fmtOneIn(overview.odds.oneIn)}
         </span>
       </div>`
     )}
@@ -271,7 +281,7 @@ export async function render(ctx) {
   ctx.register('quick-check', async (data, target) => {
     const input = node.querySelector('[data-ref="quick-input"]');
     const out = node.querySelector('[data-ref="quick-result"]');
-    const parsed = parseQuickNumbers(input?.value);
+    const parsed = parseQuickNumbers(input?.value, overview.game);
     if (parsed.error) {
       out.replaceChildren(el(notice(h`<span>${parsed.error}</span>`, 'warn')));
       return;

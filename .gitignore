@@ -13,3 +13,4 @@ data/*.tmp
 .env
 .DS_Store
 *.log
+data/draws-ssq.json

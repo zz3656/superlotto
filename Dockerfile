@@ -11,6 +11,7 @@ COPY package.json ./
 COPY server ./server
 COPY public ./public
 COPY data/seed.json ./seed/draws.json
+COPY data/ssq-seed.json ./seed/draws-ssq.json
 
 EXPOSE 8080
 

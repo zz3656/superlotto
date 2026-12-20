@@ -5,8 +5,32 @@ export function setUnauthorizedHandler(fn) {
   onUnauthorized = fn;
 }
 
+/* 当前彩种：所有请求都自动带上 ?game=（大乐透 dlt / 双色球 ssq） */
+let currentGame = (() => {
+  try {
+    return localStorage.getItem('sl-game') === 'ssq' ? 'ssq' : 'dlt';
+  } catch {
+    return 'dlt';
+  }
+})();
+
+export function getGame() {
+  return currentGame;
+}
+
+export function setGame(game) {
+  currentGame = game === 'ssq' ? 'ssq' : 'dlt';
+  try {
+    localStorage.setItem('sl-game', currentGame);
+  } catch {
+    /* 忽略存储失败 */
+  }
+  return currentGame;
+}
+
 async function request(path, { method = 'GET', body, params, raw = false } = {}) {
   const url = new URL(path, location.origin);
+  if (!url.searchParams.has('game')) url.searchParams.set('game', currentGame);
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       if (v !== undefined && v !== null && v !== '') url.searchParams.set(k, v);
@@ -73,7 +97,7 @@ export const api = {
   updateTicket: (id, patch) => request(`/api/tickets/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch }),
   deleteTicket: (id) => request(`/api/tickets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   mySummary: () => request('/api/me/summary'),
-  exportUrl: () => new URL('/api/me/export.csv', location.origin).toString(),
+  exportUrl: () => new URL(`/api/me/export.csv?game=${encodeURIComponent(currentGame)}`, location.origin).toString(),
 
   /* 管理员 */
   adminUsers: () => request('/api/admin/users'),

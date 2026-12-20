@@ -18,3 +18,5 @@ test
 README.md
 PRODUCT.md
 DESIGN.md
+data/draws-ssq.json
+data/predictions.json
