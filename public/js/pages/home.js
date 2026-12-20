@@ -1,5 +1,5 @@
 import { h, el, raw, fmtAmount, fmtYi, fmtInt, weekdayOf, shortDate, fmtOneIn } from '../util.js';
-import { balls, panel, section, row, badge, notice, meter } from '../ui.js';
+import { balls, panel, row, badge, notice, meter } from '../ui.js';
 
 export const title = '开奖';
 
@@ -139,19 +139,24 @@ function nextBlock(overview) {
 function recentBlock(items) {
   if (!items.length) return '';
   return panel(
-    h`<div class="rows">
-      ${items.map(
-        (d) => h`<a class="row" href="#/draw/${d.issue}" style="text-decoration:none; color:inherit">
-          <span class="row-label" style="gap:10px">
-            <span class="num" style="min-width:52px">${d.issue}</span>
-            <span class="faint" style="min-width:64px">${shortDate(d.date)}</span>
-            ${balls(d.front, d.back, { size: 'sm' })}
-          </span>
-          <span class="row-value faint" style="font-size:var(--fs-xs)">›</span>
-        </a>`
-      )}
-    </div>`,
-    { flush: true }
+    h`<div class="stack-sm">
+      <div class="card-head">
+        <span class="card-title">最近 10 期</span>
+        <a class="card-link" href="#/stats">看统计 →</a>
+      </div>
+      <div class="draw-list">
+        ${items.map(
+          (d) => h`<a class="draw-item" href="#/draw/${d.issue}" aria-label="第 ${d.issue} 期 ${d.date} 开奖详情">
+            <span class="draw-meta">
+              <span class="num draw-issue">${d.issue}</span>
+              <span class="faint draw-date">${shortDate(d.date)}</span>
+            </span>
+            <span class="draw-balls">${balls(d.front, d.back, { size: 'sm' })}</span>
+            <span class="draw-chevron" aria-hidden="true">›</span>
+          </a>`
+        )}
+      </div>
+    </div>`
   );
 }
 
@@ -192,9 +197,9 @@ function quickCheckBlock(overview) {
   const placeholder = quickPlaceholder(cfg);
   return panel(
     h`<div class="stack-sm">
-      <div class="spread">
-        <span style="font-weight:650">快捷验票</span>
-        <span class="faint" style="font-size:var(--fs-xs)">对照第 ${draw.issue} 期开奖号码</span>
+      <div class="card-head">
+        <span class="card-title">快捷验票</span>
+        <span class="faint card-sub">对照第 ${draw.issue} 期开奖号码</span>
       </div>
       <p class="faint" style="font-size:var(--fs-xs); margin:0">
         输入或粘贴一注号码（如 ${placeholder}），立即核对是否中奖，不保存。
@@ -256,7 +261,7 @@ export async function render(ctx) {
     ${latestBlock(overview)}
     ${nextBlock(overview)}
     ${quickCheckBlock(overview)}
-    ${section('最近 10 期', recentBlock(overview.recent), h`<a href="#/stats" style="color:inherit;text-decoration:none">看统计 →</a>`)}
+    ${recentBlock(overview.recent)}
     ${panel(
       h`<div class="stack-sm">
         <div class="spread">
