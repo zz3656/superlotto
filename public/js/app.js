@@ -9,7 +9,6 @@ import * as pagePick from './pages/pick.js';
 import * as pageStats from './pages/stats.js';
 import * as pagePredict from './pages/predict.js';
 import * as pageMine from './pages/mine.js';
-import * as pageRules from './pages/rules.js';
 import * as pageDraw from './pages/draw.js';
 import * as pageLogin from './pages/login.js';
 
@@ -19,7 +18,6 @@ const PAGES = {
   stats: pageStats,
   predict: pagePredict,
   mine: pageMine,
-  rules: pageRules,
   draw: pageDraw,
   login: pageLogin,
 };
@@ -31,7 +29,6 @@ const ROUTES = [
   { re: /^\/predict$/, page: 'predict', name: 'predict' },
   { re: /^\/stats$/, page: 'stats', name: 'stats' },
   { re: /^\/mine$/, page: 'mine', name: 'mine' },
-  { re: /^\/rules$/, page: 'rules', name: 'rules' },
   { re: /^\/login$/, page: 'login', name: '' },
   { re: /^\/draw\/(\d+)$/, page: 'draw', name: 'home', params: (m) => ({ issue: m[1] }) },
 ];

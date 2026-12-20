@@ -1,7 +1,6 @@
-import { h, el, fmtInt, fmtPct, fmtOneIn } from '../util.js';
-import { panel, section, row, badge, notice } from '../ui.js';
-
-export const title = '规则';
+// 规则与玩法内容：内嵌在开奖页底部展示，不再单独占用一个页面。
+import { h, fmtInt, fmtPct, fmtOneIn } from './util.js';
+import { panel, section, row, badge, notice } from './ui.js';
 
 function playPanel(play) {
   return panel(
@@ -109,11 +108,11 @@ function versionsPanel(rules) {
   );
 }
 
-export async function render(ctx) {
-  const { rules, play, game } = await ctx.api.rules();
+function rulesSections(data) {
+  const { rules, play, game } = data;
   const isSsq = game === 'ssq';
 
-  const node = el(h`<div class="stack" style="gap:var(--sp-5)">
+  return h`<div class="stack" style="gap:var(--sp-5)">
     ${section('怎么玩', playPanel(play))}
 
     ${section('奖级与奖金', prizeTable(rules, game), rules.effective)}
@@ -195,7 +194,21 @@ export async function render(ctx) {
         ? '规则依据：中国福利彩票发行管理中心《中国福利彩票双色球游戏规则》（2026-01-29 发布）；固定奖 3000 / 200 / 10 / 5 元与官方历史数据逐期核对。开奖/停售时间（周二、四、日 21:15 开奖，20:00 停售）为公开开奖安排，具体以官方公告为准。开奖数据来自中国福利彩票官网（cwl.gov.cn）官方接口。'
         : '规则依据：国家体育总局体育彩票管理中心《中国体育彩票超级大乐透游戏规则》（2026 年 1 月 16 日公告，财综〔2025〕51 号，自第 26014 期起执行）；历史期次按 2019 版 / 2007 版规则判定。开奖数据来自中国体彩网官方接口，固定奖金额已与官方历史数据逐期核对。'}
     </p>
-  </div>`);
+  </div>`;
+}
 
-  return { node, title: '规则', sub: rules.activeLabel };
+/** 开奖页底部的折叠规则块；内容按当前彩种随 /api/rules 返回 */
+export function rulesBlock(data) {
+  const { rules } = data;
+  return h`<details class="disclosure rules-disclosure" id="rules">
+    <summary>
+      <span class="stack-sm" style="gap:2px; text-align:left">
+        <span>规则与玩法</span>
+        <span class="faint" style="font-size:var(--fs-xs); font-weight:450">${rules.activeLabel}</span>
+      </span>
+    </summary>
+    <div class="disclosure-body">
+      ${rulesSections(data)}
+    </div>
+  </details>`;
 }

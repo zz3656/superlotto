@@ -179,7 +179,7 @@ export function conditionsText(conditions) {
   return conditions.map(([a, b]) => `${a}+${b}`).join(' / ');
 }
 
-/** 规则页使用的结构化摘要 */
+/** 开奖页底部「规则与玩法」使用的结构化摘要 */
 export function rulesSummary(issue = null) {
   const active = issue ? rulesForIssue(issue) : currentRuleset();
   const prob = levelProbabilities(active);

@@ -1,5 +1,6 @@
 import { h, el, pad2, fmtAmount, fmtYi, fmtInt, weekdayOf, shortDate, fmtOneIn } from '../util.js';
 import { balls, panel, row, badge, notice, meter } from '../ui.js';
+import { rulesBlock } from '../rules-content.js';
 
 export const title = '开奖';
 
@@ -299,14 +300,10 @@ export async function render(ctx) {
   const overview = await ctx.loadOverview();
   const stats = overview.stats;
   const user = ctx.state.user || overview.user;
-  let summary = null;
-  if (user) {
-    try {
-      summary = (await ctx.api.mySummary()).summary;
-    } catch {
-      summary = null;
-    }
-  }
+  const [summary, rulesData] = await Promise.all([
+    user ? ctx.api.mySummary().then((res) => res.summary).catch(() => null) : Promise.resolve(null),
+    ctx.api.rules().catch(() => null),
+  ]);
 
   const sync = overview.sync || {};
   const timeFmt = (iso) =>
@@ -337,6 +334,7 @@ export async function render(ctx) {
     ${notice(
       h`<span><strong>理性购彩。</strong>每注号码中奖概率完全相同，统计与选号不改变概率。彩票是娱乐支出，请量力而行。</span>`
     )}
+    ${rulesData ? rulesBlock(rulesData) : ''}
   </div>`);
 
   node.querySelector('[data-ref="quick-input"]')?.addEventListener('keydown', (event) => {

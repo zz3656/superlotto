@@ -232,7 +232,7 @@ export function conditionsText(conditions) {
   return conditions.map(([a, b]) => `${a}+${b}`).join(' / ');
 }
 
-/** 规则版本的结构化摘要，供前端渲染规则页 */
+/** 规则版本的结构化摘要，供前端渲染开奖页底部的规则与玩法 */
 export function rulesSummary(issue = null) {
   const active = issue ? rulesForIssue(issue) : currentRuleset();
   const prob = levelProbabilities(active);

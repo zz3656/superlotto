@@ -3,7 +3,7 @@
    /api 同样 network-first，失败时用最近一次缓存兜底（离线也能看上次的开奖）。
    图片/清单用 cache-first。 */
 
-const VERSION = 'sl-v7';
+const VERSION = 'sl-v8';
 const SHELL = [
   '/',
   '/index.html',
@@ -17,7 +17,7 @@ const SHELL = [
   '/js/pages/stats.js',
   '/js/pages/predict.js',
   '/js/pages/mine.js',
-  '/js/pages/rules.js',
+  '/js/rules-content.js',
   '/js/pages/draw.js',
   '/manifest.webmanifest',
   '/icons/favicon.svg',

@@ -71,7 +71,8 @@
 - **条形（Bar）**：纯 CSS 横条表示频率/占比，宽度百分比 + 数字标签，不用图表库。
 - **状态条（Statusline）**：吸顶的奖池/同步状态，含文字 + 图形，不只靠颜色。
 - **空状态**：一句话说明能做什么 + 一个直接动作按钮。
-- **底部导航**：6 项（开奖 / 选号 / 预测 / 统计 / 我的 / 规则），吸底，含 `safe-area-inset-bottom`；宽屏改为左侧竖排。
+- **规则与玩法（RulesDisclosure）**：开奖页底部折叠面板（`details.disclosure`，摘要高 48px），按当前彩种展示玩法、奖级奖金、特别规定/追加投注、中奖概率、返奖率、规则版本与兑奖依据；不单独占用页面。
+- **底部导航**：5 项（开奖 / 选号 / 预测 / 统计 / 我的），吸底，含 `safe-area-inset-bottom`；宽屏改为左侧竖排。
 
 每个交互元素具备 default / hover / focus-visible / active / disabled / loading 状态。焦点环统一 2px `--accent` + 2px offset。
 
