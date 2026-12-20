@@ -15,12 +15,10 @@ services:
       REGISTRATION_OPEN: "${REGISTRATION_OPEN:-true}"
       # 非空时注册必须填这个邀请码；挂到公网建议设置
       REGISTRATION_CODE: "${REGISTRATION_CODE:-}"
-      # 非开奖时段的兜底同步间隔（分钟），0 表示关闭后台同步
-      SYNC_INTERVAL_MIN: "${SYNC_INTERVAL_MIN:-15}"
-      # 开奖窗口（周一/三/六 21:25 后）的轮询间隔（秒）
-      SYNC_FAST_SEC: "${SYNC_FAST_SEC:-60}"
-      # 开奖后等待结果的最长分钟数，超过转回慢速轮询
-      SYNC_WAIT_MIN: "${SYNC_WAIT_MIN:-50}"
+      # 每日自动同步开关（默认开；每天固定时刻同步两个彩种）
+      SYNC_ENABLED: "${SYNC_ENABLED:-true}"
+      # 自动同步时刻（24 小时制，默认北京时间 00:00）
+      SYNC_DAILY_AT: "${SYNC_DAILY_AT:-00:00}"
       # 只有放在可信反向代理后面时才设为 true，用于读取 X-Forwarded-For/Proto
       TRUST_PROXY: "${TRUST_PROXY:-false}"
     volumes:

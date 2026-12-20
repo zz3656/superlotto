@@ -46,7 +46,7 @@ jobs:
           set -euo pipefail
           mkdir -p ci-data
           docker run -d --name sl -p 8848:8080 -v "$PWD/ci-data:/data" \
-            -e SYNC_INTERVAL_MIN=0 -e TZ=Asia/Shanghai superlotto:ci
+            -e SYNC_ENABLED=false -e TZ=Asia/Shanghai superlotto:ci
           ok=0
           for i in $(seq 1 40); do
             if curl -fsS http://127.0.0.1:8848/api/health -o /tmp/health.json; then ok=1; break; fi
@@ -68,7 +68,8 @@ jobs:
           # 静态首页可访问
           curl -fsS http://127.0.0.1:8848/ -o /tmp/index.html
           grep -q 'SuperLotto 选号台' /tmp/index.html
-          grep -q 'id="game-select"' /tmp/index.html
+          grep -q 'id="game-tabs"' /tmp/index.html
+          grep -q 'data-game="ssq"' /tmp/index.html
 
       - name: Dump container logs
         if: always()

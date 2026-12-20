@@ -5,12 +5,12 @@ export function setUnauthorizedHandler(fn) {
   onUnauthorized = fn;
 }
 
-/* 当前彩种：所有请求都自动带上 ?game=（大乐透 dlt / 双色球 ssq） */
+/* 当前彩种：所有请求都自动带上 ?game=（双色球 ssq / 大乐透 dlt），默认双色球 */
 let currentGame = (() => {
   try {
-    return localStorage.getItem('sl-game') === 'ssq' ? 'ssq' : 'dlt';
+    return localStorage.getItem('sl-game-v2') === 'dlt' ? 'dlt' : 'ssq';
   } catch {
-    return 'dlt';
+    return 'ssq';
   }
 })();
 
@@ -19,9 +19,9 @@ export function getGame() {
 }
 
 export function setGame(game) {
-  currentGame = game === 'ssq' ? 'ssq' : 'dlt';
+  currentGame = game === 'dlt' ? 'dlt' : 'ssq';
   try {
-    localStorage.setItem('sl-game', currentGame);
+    localStorage.setItem('sl-game-v2', currentGame);
   } catch {
     /* 忽略存储失败 */
   }

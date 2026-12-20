@@ -15,7 +15,7 @@ import {
 import { computeStats, statsContext } from '../server/stats.mjs';
 import { generate, combinationCount, ticketCost, validateFilters, singleTicketOdds, STRATEGIES } from '../server/generate.mjs';
 import { predictIssue, baselineTickets } from '../server/predict.mjs';
-import { nextDrawInfo, syncPlan } from '../server/schedule.mjs';
+import { nextDrawInfo, dailySyncPlan, ymd } from '../server/schedule.mjs';
 import { normalizeSsqDraw } from '../server/ssq-sync.mjs';
 
 const seed = JSON.parse(await readFile(path.join(process.cwd(), 'data', 'ssq-seed.json'), 'utf8'));
@@ -274,11 +274,11 @@ test('双色球开奖时间：每周二、四、日 21:15，20:00 停售', () =>
   assert.equal(synced.issue, '2026147');
   assert.equal(synced.weekday, '周二');
   assert.equal(synced.date, '2026-12-22');
-  // 同步节拍：周日 21:20 未出结果 → 快速轮询
-  const plan = syncPlan({ now: cst(2026, 12, 20, 21, 20), latestDrawDate: '2026-12-17', game: 'ssq' });
-  assert.equal(plan.mode, 'fast');
-  // 大乐透同一时刻（周日非开奖日）仍是慢速（若大乐透最近开奖日是周六 12-19 已入库）
-  assert.equal(syncPlan({ now: cst(2026, 12, 20, 21, 20), latestDrawDate: '2026-12-19', game: 'dlt' }).mode, 'slow');
+  // 自动同步统一每天 00:00 一次，不按彩种开奖窗口快速轮询
+  const plan = dailySyncPlan({ now: cst(2026, 12, 20, 21, 20) });
+  assert.equal(plan.mode, 'daily');
+  assert.equal(plan.dailyAt, '00:00');
+  assert.equal(ymd(plan.next), '2026-12-21');
 });
 
 test('官方接口字段归一化：红球排序、蓝球单值、奖级与特别规定', () => {

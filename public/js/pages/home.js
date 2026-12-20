@@ -248,10 +248,8 @@ export async function render(ctx) {
     new Date(iso).toLocaleString('zh-CN', { hour12: false, month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const syncLabel = stats.lastSyncAt ? `数据更新于 ${timeFmt(stats.lastSyncAt)}` : '尚未同步过官方数据';
   const autoSyncLine = !sync.enabled
-    ? '自动同步已关闭（手动点「立即同步」）'
-    : sync.mode === 'fast'
-      ? `${sync.reason} · 每 ${sync.fastIntervalSec} 秒检查一次`
-      : `自动同步：每 ${sync.slowIntervalMin} 分钟检查一次${sync.nextAt ? ` · 下次 ${timeFmt(sync.nextAt)}` : ''}`;
+    ? '自动同步已关闭（可手动点「立即同步」）'
+    : `${sync.reason || '每天 00:00 自动同步'}${sync.nextAt ? ` · 下次 ${timeFmt(sync.nextAt)}` : ''}`;
 
   const node = el(h`<div class="stack" style="gap:var(--sp-5)">
     ${meBlock(user, summary)}
@@ -263,9 +261,7 @@ export async function render(ctx) {
       h`<div class="stack-sm">
         <div class="spread">
           <span class="row-label">${syncLabel}</span>
-          ${user?.role === 'admin'
-            ? h`<button class="btn btn-ghost btn-sm" data-act="sync">立即同步</button>`
-            : ''}
+          ${user ? h`<button class="btn btn-ghost btn-sm" data-act="sync">立即同步</button>` : ''}
         </div>
         <span class="faint" style="font-size:var(--fs-xs)">${autoSyncLine}</span>
         <span class="faint" style="font-size:var(--fs-xs)">
@@ -316,7 +312,7 @@ export async function render(ctx) {
     try {
       const res = await ctx.api.sync();
       await ctx.loadOverview(true);
-      ctx.toast(res.ok ? (res.added ? `已更新，新增 ${res.added} 期` : '已是最新') : '同步失败');
+      ctx.toast(res.ok ? (res.added ? `已更新，新增 ${res.added} 期` : '已是最新') : `同步失败${res.error ? `：${res.error}` : ''}`);
       ctx.nav('#/home');
     } finally {
       target.disabled = false;

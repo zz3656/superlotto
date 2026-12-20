@@ -85,10 +85,6 @@
             <div class="topbar-title" id="page-title">SuperLotto 选号台</div>
             <span class="topbar-sub" id="page-sub"></span>
           </div>
-          <select class="game-select" id="game-select" aria-label="切换彩种">
-            <option value="dlt">大乐透</option>
-            <option value="ssq">双色球</option>
-          </select>
           <button class="chip chip-user" id="user-chip" data-global="user" data-state="out" aria-label="登录或注册">登录</button>
           <button class="icon-btn" data-global="theme" aria-label="切换主题" title="切换主题（跟随系统 / 浅色 / 深色）">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
@@ -103,7 +99,16 @@
           </button>
         </header>
 
-        <main id="view">
+        <div class="game-tabs" id="game-tabs" role="tablist" aria-label="彩种">
+          <div class="game-tabs-inner">
+            <button type="button" class="game-tab" role="tab" id="game-tab-ssq" data-game="ssq"
+              aria-controls="view" aria-selected="true" tabindex="0">双色球</button>
+            <button type="button" class="game-tab" role="tab" id="game-tab-dlt" data-game="dlt"
+              aria-controls="view" aria-selected="false" tabindex="-1">大乐透</button>
+          </div>
+        </div>
+
+        <main id="view" role="tabpanel" aria-labelledby="game-tab-ssq">
           <div class="boot-splash" aria-label="正在加载">
             <div class="cluster" style="gap: 3px; justify-content: center">
               <span class="ball ball-front ball-lg">5</span>

@@ -22,7 +22,7 @@
 
 ## 功能
 
-页面顶栏可随时切换当前彩种（大乐透 / 双色球）；所有页面、选号、预测与个人号码都按当前彩种展示与保存。
+页面顶部的彩种 Tab 可随时在 **双色球 / 大乐透** 之间切换（默认显示双色球）；所有页面、选号、预测与个人号码都按当前彩种展示与保存。
 
 | 页面 | 内容 |
 |---|---|
@@ -114,9 +114,8 @@ services:
       TZ: "${TZ:-Asia/Shanghai}"
       REGISTRATION_OPEN: "${REGISTRATION_OPEN:-true}"
       REGISTRATION_CODE: "${REGISTRATION_CODE:-}"
-      SYNC_INTERVAL_MIN: "${SYNC_INTERVAL_MIN:-15}"
-      SYNC_FAST_SEC: "${SYNC_FAST_SEC:-60}"
-      SYNC_WAIT_MIN: "${SYNC_WAIT_MIN:-50}"
+      SYNC_ENABLED: "${SYNC_ENABLED:-true}"
+      SYNC_DAILY_AT: "${SYNC_DAILY_AT:-00:00}"
       TRUST_PROXY: "${TRUST_PROXY:-false}"
     volumes:
       - ./data:/data                 # 全部数据都在这里
@@ -208,9 +207,8 @@ npm run seed       # 从官方接口重建 data/seed.json
 | `DATA_DIR` | `/data`（镜像内） | 数据目录，compose 挂载 `./data` |
 | `REGISTRATION_OPEN` | `true` | 是否允许自助注册。设 `false` 后只能由管理员建号 |
 | `REGISTRATION_CODE` | 空 | 非空时注册需填邀请码。穿透到公网时建议设置 |
-| `SYNC_INTERVAL_MIN` | `15` | 非开奖时段的兜底同步间隔（分钟，两彩种共用），`0` 表示关闭后台同步并跳过启动时自动同步 |
-| `SYNC_FAST_SEC` | `60` | 任一大乐透/双色球开奖窗口内的轮询间隔（秒），最小 20 |
-| `SYNC_WAIT_MIN` | `50` | 开奖后等结果的最长分钟数，超过转慢速 |
+| `SYNC_ENABLED` | `true` | 每日自动同步开关；设 `false` 关闭后台自动同步（仍可手动点「立即同步」）。旧配置 `SYNC_INTERVAL_MIN=0` 仍兼容为关闭 |
+| `SYNC_DAILY_AT` | `00:00` | 每日自动同步时刻（24 小时制，北京时间；默认 00:00，一次同步大乐透与双色球） |
 | `TRUST_PROXY` | `false` | 信任反向代理的 `X-Forwarded-For/Proto`。仅放在可信反代后面时设 `true`，否则伪造来源 IP 可绕过登录限流 |
 | `TZ` | `Asia/Shanghai` | 时区，影响下期开奖/停售时间计算 |
 
@@ -262,7 +260,7 @@ npm run seed       # 从官方接口重建 data/seed.json
 | POST | `/api/generate?game=` | 选号（strategy/count/window/filters/append/multiple；append 仅大乐透生效） |
 | POST | `/api/evaluate?game=` | 批量验票 |
 | POST | `/api/tools/combos?game=` | 复式胆拖注数计算 |
-| POST | `/api/sync?game=` | 立即同步当前彩种（管理员，`{full:true}` 全量回补） |
+| POST | `/api/sync?game=` | 手动同步当前彩种（登录用户即可）；`{full:true}` 全量回补仅管理员 |
 
 除 `/api/health` 以及登录/注册/退出（`/api/auth/me`、`login`、`register`、`logout`）外，所有接口都需要登录 Cookie；管理接口还需要 `role=admin`。所有写请求（含登录/注册/退出）必须带 `Content-Type: application/json`，否则返回 415。
 
@@ -273,15 +271,13 @@ npm run seed       # 从官方接口重建 data/seed.json
 - 大乐透：中国体彩网 `https://webapi.sporttery.cn/gateway/lottery/getHistoryPageListV1.qry?gameNo=85`（gameNo 85 = 超级大乐透）。
 - 双色球：中国福利彩票官网 `https://www.cwl.gov.cn/cwl_admin/front/cwlkj/search/kjxx/findDrawNotice?name=ssq`（内置种子覆盖第 2013001–2026145 期，共 2103 期）。
 
-启动时若某个彩种本地数据缺失会分别全量回补；之后两彩种都按**开奖感知**节拍同步：
+启动时若某个彩种本地数据缺失会分别全量回补；之后按**每日定时**同步：
 
-- 大乐透每周一、三、六 **21:25 之后**、双色球每周二、四、日 **21:15 之后**进入各自的「等结果」窗口：任一彩种在窗口内就每 `SYNC_FAST_SEC`（默认 60）秒拉一次，一拿到当期就回落。
-- 窗口超过 `SYNC_WAIT_MIN`（默认 50）分钟还没公布（休市、延迟），自动转回慢速轮询，不会一直每分打接口。
-- 其余时间每 `SYNC_INTERVAL_MIN`（默认 15）分钟兜底检查一次；失败按 2/4/8 倍退避。
-- 重启后如果发现任一彩种本地最新一期早于「最近一次开奖时刻」，开机会立刻补同步。
+- 每天北京时间 **00:00** 自动同步一次，同时更新大乐透与双色球最新开奖结果（默认时点，不按开奖窗口频繁轮询）。
+- 数据暂时不准或自动同步失败时，任意登录用户在首页点「立即同步」手动拉取当前彩种最新一期；管理员可用 `{full:true}` 全量回补历史。
+- 自动同步失败只记录日志并等待下一个 00:00，不会每分钟重试；手动同步仍可用。
 
-首页「数据更新于」下面会显示当前处于哪种模式、下次检查时间，不用猜。
-官方接口不可达时，界面照常展示本地已有数据，只是「数据更新于」不会变。
+首页「数据更新于」下面会显示自动同步时刻、下次同步时间；官方接口不可达时照常展示本地已有数据，只是「数据更新于」不会变。
 
 ## 开源与发布
 

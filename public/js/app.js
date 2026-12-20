@@ -42,7 +42,7 @@ const subEl = document.getElementById('page-sub');
 const toastEl = document.getElementById('toast');
 const tabbar = document.getElementById('tabbar');
 const userChip = document.getElementById('user-chip');
-const gameSelect = document.getElementById('game-select');
+const gameTabs = document.getElementById('game-tabs');
 
 const state = {
   overview: null,
@@ -171,6 +171,28 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   if ((localStorage.getItem('sl-theme') || 'auto') === 'auto') applyTheme('auto');
 });
 
+function syncGameTabs() {
+  if (!gameTabs) return;
+  for (const tab of gameTabs.querySelectorAll('[role="tab"]')) {
+    const active = tab.dataset.game === state.game;
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+  }
+  const activeTab = gameTabs.querySelector('[role="tab"][aria-selected="true"]');
+  if (activeTab) view.setAttribute('aria-labelledby', activeTab.id);
+}
+
+function switchGame(game) {
+  const next = game === 'dlt' ? 'dlt' : 'ssq';
+  if (next === state.game) return;
+  state.game = setGame(next);
+  state.overview = null;
+  syncGameTabs();
+  toast(state.game === 'ssq' ? '已切换到 双色球' : '已切换到 大乐透', 1200);
+  if (location.hash.startsWith('#/draw/')) location.hash = '#/home';
+  else render();
+}
+
 async function render() {
   const { page, name, params } = parseRoute();
 
@@ -197,7 +219,7 @@ async function render() {
   }
   document.body.classList.toggle('app-login', page === 'login');
   document.body.classList.remove('app-booting');
-  if (gameSelect) gameSelect.value = state.game;
+  syncGameTabs();
 
   ctx.setTitle(mod.title || 'SuperLotto 选号台', '');
   view.replaceChildren(
@@ -301,14 +323,24 @@ document.addEventListener('click', async (event) => {
 
 window.addEventListener('hashchange', render);
 
-if (gameSelect) {
-  gameSelect.value = state.game;
-  gameSelect.addEventListener('change', () => {
-    state.game = setGame(gameSelect.value);
-    state.overview = null;
-    toast(state.game === 'ssq' ? '已切换到 双色球' : '已切换到 大乐透', 1200);
-    if (location.hash.startsWith('#/draw/')) location.hash = '#/home';
-    else render();
+if (gameTabs) {
+  gameTabs.addEventListener('click', (event) => {
+    const tab = event.target.closest('[role="tab"][data-game]');
+    if (tab) switchGame(tab.dataset.game);
+  });
+  gameTabs.addEventListener('keydown', (event) => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    const tabs = [...gameTabs.querySelectorAll('[role="tab"]')];
+    const current = tabs.indexOf(document.activeElement);
+    if (current < 0) return;
+    event.preventDefault();
+    let next = current;
+    if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
+    if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
+    if (event.key === 'Home') next = 0;
+    if (event.key === 'End') next = tabs.length - 1;
+    tabs[next].focus();
+    switchGame(tabs[next].dataset.game);
   });
 }
 

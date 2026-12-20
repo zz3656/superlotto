@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-import { cstNow, ymd, lastDrawMoment, nextDrawMoment, syncPlan, nextDrawInfo } from '../server/schedule.mjs';
+import { cstNow, ymd, lastDrawMoment, nextDrawMoment, dailySyncPlan, nextDailySync, nextDrawInfo } from '../server/schedule.mjs';
 
 // 统一用「已偏移到东八区」的 Date 表述北京时间
 const cst = (y, m, d, hh = 0, mm = 0) => new Date(Date.UTC(y, m - 1, d, hh, mm));
@@ -31,60 +31,33 @@ test('nextDrawMoment：跨过开奖日与周次', () => {
   assert.equal(ymd(nextDrawMoment(cst(2026, 12, 12, 22, 0))), '2026-12-14');
 });
 
-test('开奖窗口内且没拿到结果 → 快速轮询', () => {
-  const plan = syncPlan({
-    now: cst(2026, 12, 9, 21, 30),
-    latestDrawDate: '2026-12-07',
-  });
-  assert.equal(plan.mode, 'fast');
-  assert.equal(plan.intervalMs, 60000);
-  assert.match(plan.reason, /2026-12-09/);
-  assert.equal(plan.drawMoment, '2026-12-09');
-  assert.equal(plan.sinceDrawMin, 5);
+test('自动同步：每天 00:00 一次，不再按开奖窗口频繁轮询', () => {
+  const plan = dailySyncPlan({ now: cst(2026, 12, 9, 21, 30) });
+  assert.equal(plan.mode, 'daily');
+  assert.equal(plan.dailyAt, '00:00');
+  assert.equal(plan.reason, '每天 00:00 自动同步');
+  assert.equal(ymd(plan.next), '2026-12-10');
+  assert.equal(plan.next.getUTCHours(), 0);
+  assert.equal(plan.delayMs, (2 * 60 + 30) * 60 * 1000);
 });
 
-test('已经拿到当期结果 → 立刻回到慢速', () => {
-  const plan = syncPlan({
-    now: cst(2026, 12, 9, 21, 31),
-    latestDrawDate: '2026-12-09',
-  });
-  assert.equal(plan.mode, 'slow');
-  assert.equal(plan.intervalMs, 30 * 60 * 1000);
+test('自动同步：刚过 00:00 后安排到第二天；正好 00:00 时也排到第二天', () => {
+  const afterMidnight = dailySyncPlan({ now: cst(2026, 12, 10, 0, 1) });
+  assert.equal(ymd(afterMidnight.next), '2026-12-11');
+  assert.equal(afterMidnight.delayMs, (24 * 60 - 1) * 60 * 1000);
+  const atMidnight = dailySyncPlan({ now: cst(2026, 12, 10, 0, 0) });
+  assert.equal(ymd(atMidnight.next), '2026-12-11');
+  assert.equal(atMidnight.delayMs, 24 * 60 * 60 * 1000);
 });
 
-test('开奖前不动，开奖窗口过后转慢速', () => {
-  const before = syncPlan({ now: cst(2026, 12, 9, 20, 0), latestDrawDate: '2026-12-07' });
-  assert.equal(before.mode, 'slow');
-
-  // 23:00 已超过 waitMinutes=50 的窗口，不再每分钟打接口
-  const late = syncPlan({ now: cst(2026, 12, 9, 23, 0), latestDrawDate: '2026-12-07', waitMinutes: 50 });
-  assert.equal(late.mode, 'slow');
-  assert.match(late.reason, /尚未公布/);
-});
-
-test('自定义节拍与窗口参数生效', () => {
-  const plan = syncPlan({
-    now: cst(2026, 12, 9, 21, 40),
-    latestDrawDate: '2026-12-07',
-    waitMinutes: 5,
-    fastMs: 15000,
-    slowMs: 10 * 60 * 1000,
-  });
-  assert.equal(plan.mode, 'slow', '15 分钟已超出 5 分钟窗口');
-
-  const fast = syncPlan({
-    now: cst(2026, 12, 9, 21, 30),
-    latestDrawDate: '2026-12-07',
-    waitMinutes: 50,
-    fastMs: 15000,
-  });
-  assert.equal(fast.mode, 'fast');
-  assert.equal(fast.intervalMs, 15000);
-});
-
-test('一期都没同步过时，开奖后也会进入快速轮询', () => {
-  const plan = syncPlan({ now: cst(2026, 12, 9, 21, 27), latestDrawDate: null });
-  assert.equal(plan.mode, 'fast');
+test('自动同步：可配置每日时刻（测试注入）', () => {
+  const plan = dailySyncPlan({ now: cst(2026, 12, 9, 21, 30), hour: 6, minute: 30 });
+  assert.equal(plan.dailyAt, '06:30');
+  assert.equal(ymd(plan.next), '2026-12-10');
+  assert.equal(plan.next.getUTCHours(), 6);
+  assert.equal(plan.next.getUTCMinutes(), 30);
+  const next = nextDailySync(cst(2026, 12, 9, 21, 30));
+  assert.equal(ymd(next), '2026-12-10');
 });
 
 test('下一期信息：开奖前、开奖等待中、开奖同步后', () => {

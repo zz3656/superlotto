@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 
 import { initStore, store, drawsOf, latestDraw, recentDraws, getDraw, saveTickets, saveUsers, saveSessions, savePredictions, saveSettings, saveDraws, replaceDraws, DATA_DIR } from './store.mjs';
 import { syncLatest, syncAll } from './sync.mjs';
-import { cstNow, ymd, syncPlan, nextDrawInfo as nextDrawInfoAt, WEEKDAYS } from './schedule.mjs';
+import { cstNow, ymd, dailySyncPlan, nextDrawInfo as nextDrawInfoAt, WEEKDAYS } from './schedule.mjs';
 import { computeStats, statsContext, profile } from './stats.mjs';
 import { generate, STRATEGIES, combinationCount, ticketCost, singleTicketOdds, DEFAULT_FILTERS } from './generate.mjs';
 import { predictIssue, baselineTickets, MODEL, MODEL_LABEL } from './predict.mjs';
@@ -48,11 +48,24 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const PORT = Number(process.env.PORT) || 8080;
 const HOST = process.env.HOST || '0.0.0.0';
-const SYNC_INTERVAL_MIN = Number(process.env.SYNC_INTERVAL_MIN ?? 15);
-const SYNC_SLOW_MS = (SYNC_INTERVAL_MIN > 0 ? SYNC_INTERVAL_MIN : 30) * 60 * 1000;
-const SYNC_FAST_SEC = Math.max(20, Number(process.env.SYNC_FAST_SEC ?? 60));
-const SYNC_WAIT_MIN = Math.max(10, Number(process.env.SYNC_WAIT_MIN ?? 50));
-const SYNC_ENABLED = SYNC_INTERVAL_MIN !== 0;
+const SYNC_ENABLED = (() => {
+  if (process.env.SYNC_ENABLED !== undefined) {
+    return !/^(0|false|no|off)$/i.test(String(process.env.SYNC_ENABLED).trim());
+  }
+  // 兼容旧配置：SYNC_INTERVAL_MIN=0 曾用于关闭后台同步
+  return !(process.env.SYNC_INTERVAL_MIN !== undefined && Number(process.env.SYNC_INTERVAL_MIN) === 0);
+})();
+const SYNC_DAILY = (() => {
+  const raw = String(process.env.SYNC_DAILY_AT ?? '00:00').trim();
+  const m = /^(\d{1,2}):(\d{2})$/.exec(raw);
+  if (m) {
+    const hour = Number(m[1]);
+    const minute = Number(m[2]);
+    if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) return { hour, minute };
+  }
+  console.warn(`[sync] SYNC_DAILY_AT 配置无效（${raw}），回退为 00:00`);
+  return { hour: 0, minute: 0 };
+})();
 const APP_VERSION = JSON.parse(await readFile(path.join(__dirname, '..', 'package.json'), 'utf8')).version;
 
 const COOKIE = 'sl_sid';
@@ -333,12 +346,12 @@ function overview(req, game = 'dlt') {
       enabled: SYNC_ENABLED,
       mode: syncState.mode,
       reason: syncState.reason,
-      drawMoment: syncState.drawMoment,
       nextAt: syncState.nextAt,
+      nextAtLocal: syncState.nextAt ? localIso(syncState.nextAt) : null,
       lastAttemptAt: syncState.at,
       failures: syncState.failures,
-      fastIntervalSec: SYNC_FAST_SEC,
-      slowIntervalMin: Math.round(SYNC_SLOW_MS / 60000),
+      dailyAt: syncState.dailyAt,
+      intervalHours: 24,
     },
     user: publicUser(auth?.user || null),
     auth: registrationPolicy(),
@@ -1255,12 +1268,13 @@ async function apiRoute(req, res, url) {
     return res.end(body);
   }
 
-  /* ---------- 同步（管理员） ---------- */
+  /* ---------- 同步（登录用户可手动，全量回补仅管理员） ---------- */
 
   if (pathname === '/api/sync' && method === 'POST') {
-    const auth = requireAdmin(req, res);
+    const auth = requireAuth(req, res);
     if (!auth) return;
     const body = await readBody(req).catch(() => ({}));
+    if (body.full && !isAdmin(auth.user)) return sendError(res, 403, '只有管理员可以全量回补历史数据');
     const game = normalizeGame(body.game || searchParams.get('game'));
     const result =
       game === 'ssq'
@@ -1380,12 +1394,6 @@ async function bootSync() {
     const result = await syncSsqAll();
     console.log('[sync] 双色球历史回补', result.ok ? `完成，新增 ${result.added} 期` : `失败：${result.error}`);
   }
-  const dltLatest = await syncLatest({ pageSize: 30 });
-  if (dltLatest.ok) console.log(`[sync] 大乐透最新一期 ${dltLatest.latest}${dltLatest.added ? `（新增 ${dltLatest.added} 期）` : ''}`);
-  else console.warn('[sync] 大乐透同步失败：', dltLatest.error);
-  const ssqLatest = await syncSsqLatest({ pageSize: 30 });
-  if (ssqLatest.ok) console.log(`[sync] 双色球最新一期 ${ssqLatest.latest}${ssqLatest.added ? `（新增 ${ssqLatest.added} 期）` : ''}`);
-  else console.warn('[sync] 双色球同步失败：', ssqLatest.error);
 }
 
 async function ensurePredictions() {
@@ -1401,15 +1409,15 @@ startupTask
     const plan = planSync();
     syncState.mode = plan.mode;
     syncState.reason = plan.reason;
-    syncState.drawMoment = plan.drawMoment || null;
-    console.log(`[sync] 自动同步已启动：${plan.reason}（${plan.mode === 'fast' ? `${SYNC_FAST_SEC} 秒` : `${Math.round(SYNC_SLOW_MS / 60000)} 分钟`}一次）`);
-    scheduleSync(plan.intervalMs);
+    syncState.dailyAt = plan.dailyAt;
+    console.log(`[sync] 自动同步已启动：${plan.reason}（下次 ${localIso(new Date(Date.now() + plan.delayMs))}）`);
+    scheduleSync(plan.delayMs);
   });
 
 const syncState = {
-  mode: 'idle',
-  reason: '启动中',
-  drawMoment: null,
+  mode: SYNC_ENABLED ? 'idle' : 'disabled',
+  reason: SYNC_ENABLED ? '启动中' : '自动同步已关闭',
+  dailyAt: '00:00',
   at: null,
   nextAt: null,
   failures: 0,
@@ -1417,25 +1425,9 @@ const syncState = {
 
 let syncTimer = null;
 
-/** 两个彩种各自算同步节拍；任一彩种处于开奖等待窗口就用快速轮询 */
+/** 自动同步计划：每天固定时刻同步一次（默认 00:00，北京时间） */
 function planSync() {
-  const now = cstNow();
-  const plans = ['dlt', 'ssq'].map((game) =>
-    syncPlan({
-      now,
-      latestDrawDate: latestDraw(game)?.d ?? null,
-      waitMinutes: SYNC_WAIT_MIN,
-      fastMs: SYNC_FAST_SEC * 1000,
-      slowMs: SYNC_SLOW_MS,
-      game,
-    })
-  );
-  const fast = plans.find((p) => p.mode === 'fast');
-  if (fast) {
-    return { mode: 'fast', intervalMs: fast.intervalMs, reason: fast.reason, drawMoment: fast.drawMoment || null, plans };
-  }
-  const slow = plans.reduce((a, b) => (a.intervalMs <= b.intervalMs ? a : b), plans[0]);
-  return { mode: 'slow', intervalMs: slow.intervalMs, reason: slow.reason, drawMoment: slow.drawMoment || null, plans };
+  return dailySyncPlan({ now: cstNow(), hour: SYNC_DAILY.hour, minute: SYNC_DAILY.minute });
 }
 
 function scheduleSync(delayMs) {
@@ -1447,10 +1439,6 @@ function scheduleSync(delayMs) {
 }
 
 async function runSyncTick() {
-  const plan = planSync();
-  syncState.mode = plan.mode;
-  syncState.reason = plan.reason;
-  syncState.drawMoment = plan.drawMoment || null;
   try {
     const dltRes = await syncLatest({ pageSize: 30 });
     const ssqRes = await syncSsqLatest({ pageSize: 30 });
@@ -1475,15 +1463,17 @@ async function runSyncTick() {
       console.warn('[sync] 双色球同步失败：', ssqRes.error);
     }
     syncState.failures = failed ? syncState.failures + 1 : 0;
+    if (failed) console.warn('[sync] 每日自动同步有失败项，可手动点「立即同步」重试');
   } catch (err) {
     syncState.failures += 1;
     syncState.at = new Date().toISOString();
-    console.warn('[sync] 同步异常：', err.message);
+    console.warn('[sync] 同步异常：', err.message, '可手动点「立即同步」重试');
   }
-  const backoff = syncState.failures ? Math.min(8, 2 ** Math.min(syncState.failures, 3)) : 1;
-  const delay = plan.intervalMs * backoff;
-  if (plan.mode === 'fast') console.log(`[sync] ${plan.reason}，${Math.round(delay / 1000)} 秒后再试`);
-  scheduleSync(delay);
+  const plan = planSync();
+  syncState.mode = plan.mode;
+  syncState.reason = plan.reason;
+  syncState.dailyAt = plan.dailyAt;
+  scheduleSync(plan.delayMs);
 }
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

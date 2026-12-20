@@ -28,7 +28,7 @@ async function startServer() {
       HOST: '127.0.0.1',
       PORT: String(port),
       DATA_DIR: dataDir,
-      SYNC_INTERVAL_MIN: '0',
+      SYNC_ENABLED: 'false',
       REGISTRATION_OPEN: 'true',
       REGISTRATION_CODE: '',
       TRUST_PROXY: 'false',
@@ -124,6 +124,9 @@ test('HTTP API：登录墙、JSON 校验、账号隔离、管理员、验票、�
     assert.equal(overview.status, 200);
     assert.ok(overview.data.latest?.front?.length === 5);
     assert.ok(overview.data.nextDraw?.issue);
+    assert.equal(overview.data.sync.enabled, false, '测试环境关闭后台自动同步');
+    assert.equal(overview.data.sync.mode, 'disabled');
+    assert.equal(overview.data.sync.dailyAt, '00:00');
 
     // 第二个用户为普通账号
     const regBob = await bob.post('/api/auth/register', { username: 'bob', password: 'bobpass1' });
@@ -135,7 +138,7 @@ test('HTTP API：登录墙、JSON 校验、账号隔离、管理员、验票、�
     // 管理员接口隔离
     assert.equal((await admin.get('/api/admin/users')).status, 200);
     assert.equal((await bob.get('/api/admin/users')).status, 403);
-    assert.equal((await bob.post('/api/sync', { full: false })).status, 403, '普通账号不能触发同步');
+    assert.equal((await bob.post('/api/sync', { full: true })).status, 403, '普通账号不能全量回补历史数据');
     assert.equal((await bob.get('/api/admin/backup')).status, 403, '普通账号不能下载备份');
 
     // 生成接口：合法与非法筛选

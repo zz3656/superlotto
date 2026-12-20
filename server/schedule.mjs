@@ -91,45 +91,27 @@ export function nextDrawInfo({ now = cstNow(), latest = null, game = 'dlt' } = {
   };
 }
 
+/** 下一次「每天固定时刻」同步（默认北京时间 00:00）；严格晚于 now */
+export function nextDailySync(now = cstNow(), { hour = 0, minute = 0 } = {}) {
+  const dayStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const at = dayStart + (hour * 60 + minute) * 60 * 1000;
+  return new Date(at > now.getTime() ? at : at + 86400000);
+}
+
 /**
- * 算出下一次该隔多久去同步。
- * - 开奖后 waitMinutes 之内还没拿到这期结果 → 快速轮询（默认 60 秒一次）
- * - 其余时间 → 慢速兜底（默认 30 分钟一次）
+ * 自动同步计划：每天固定时刻同步一次（默认 00:00，北京时间）。
+ * 不再按开奖窗口快速轮询；官方数据临时不准时由用户手动点「立即同步」。
  */
-export function syncPlan({
-  now = cstNow(),
-  latestDrawDate = null,
-  waitMinutes = 50,
-  fastMs = 60 * 1000,
-  slowMs = 30 * 60 * 1000,
-  game = 'dlt',
-} = {}) {
-  const cfg = gameConfig(game);
-  const moment = lastDrawMoment(now, game);
-  if (!moment) return { mode: 'slow', intervalMs: slowMs, reason: '非开奖周期', game: cfg.key };
-
-  const momentDate = ymd(moment);
-  const hasResult = Boolean(latestDrawDate && latestDrawDate >= momentDate);
-  const sinceMin = (now.getTime() - moment.getTime()) / 60000;
-
-  if (!hasResult && sinceMin <= waitMinutes) {
-    return {
-      mode: 'fast',
-      intervalMs: fastMs,
-      reason: `等待 ${momentDate} 期开奖结果`,
-      drawMoment: momentDate,
-      sinceDrawMin: Math.max(0, Math.round(sinceMin)),
-      game: cfg.key,
-    };
-  }
-  if (!hasResult) {
-    return {
-      mode: 'slow',
-      intervalMs: slowMs,
-      reason: `${momentDate} 期结果尚未公布，转慢速轮询`,
-      drawMoment: momentDate,
-      game: cfg.key,
-    };
-  }
-  return { mode: 'slow', intervalMs: slowMs, reason: '已是最新一期', drawMoment: momentDate, game: cfg.key };
+export function dailySyncPlan({ now = cstNow(), hour = 0, minute = 0 } = {}) {
+  const next = nextDailySync(now, { hour, minute });
+  const pad = (n) => String(n).padStart(2, '0');
+  return {
+    mode: 'daily',
+    delayMs: Math.max(0, next.getTime() - now.getTime()),
+    hour,
+    minute,
+    dailyAt: `${pad(hour)}:${pad(minute)}`,
+    reason: `每天 ${pad(hour)}:${pad(minute)} 自动同步`,
+    next,
+  };
 }
