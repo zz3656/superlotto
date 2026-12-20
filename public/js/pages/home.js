@@ -1,4 +1,4 @@
-import { h, el, raw, fmtAmount, fmtYi, fmtInt, weekdayOf, shortDate, fmtOneIn } from '../util.js';
+import { h, el, pad2, fmtAmount, fmtYi, fmtInt, weekdayOf, shortDate, fmtOneIn } from '../util.js';
 import { balls, panel, row, badge, notice, meter } from '../ui.js';
 
 export const title = '开奖';
@@ -166,27 +166,84 @@ function quickPlaceholder(cfg) {
   return `${front.join(' ')} + ${back.join(' ')}`;
 }
 
-function parseQuickNumbers(input, cfg) {
-  const text = String(input || '').trim();
+/** 连续输入用的两位示例，如双色球 01020304050607 */
+function quickPackedExample(cfg) {
+  const front = Array.from({ length: cfg.front.pick }, (_, i) => pad2(i + 1)).join('');
+  const back = Array.from({ length: cfg.back.pick }, (_, i) => pad2(cfg.front.pick + i + 1)).join('');
+  return front + back;
+}
+
+function normalizeQuickInput(input) {
+  return String(input || '')
+    .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .replace(/＋/g, '+')
+    .replace(/｜/g, '|')
+    .trim();
+}
+
+/** 把一段号码文本解析为正好 count 个号码；支持 "04 09 …"、逗号/顿号分隔和连续两位 "0409…" */
+function quickPartNumbers(part, count) {
+  const text = String(part || '').trim();
+  if (!text) return null;
+  if (/^\d+$/.test(text)) {
+    if (text.length === count * 2) return text.match(/\d{2}/g).map(Number);
+    if (count === 1 && text.length <= 2) return [Number(text)];
+    return null;
+  }
+  const tokens = text.match(/\d+/g) || [];
+  if (tokens.length !== count || tokens.some((token) => token.length > 2)) return null;
+  return tokens.map(Number);
+}
+
+function quickFormatError(cfg) {
+  const packed = quickPackedExample(cfg);
+  return `没识别出一注完整号码：${cfg.front.name}需 ${cfg.front.pick} 个 + ${cfg.back.name}需 ${cfg.back.pick} 个。可直接连续输入两位号码（如 ${packed}），空格和加号均可省略`;
+}
+
+function quickZoneError(list, zone) {
+  const range = `01–${pad2(zone.max)}`;
+  const seen = new Set();
+  const duplicates = [];
+  for (const n of list) {
+    if (seen.has(n)) {
+      if (!duplicates.includes(n)) duplicates.push(n);
+    } else {
+      seen.add(n);
+    }
+  }
+  if (duplicates.length) {
+    return `${zone.name}不能有重复号码：${duplicates.map(pad2).join('、')}（需 ${zone.pick} 个 ${range} 的不重复号码）`;
+  }
+  const invalid = list.filter((n) => n < 1 || n > zone.max);
+  if (invalid.length) {
+    return `${zone.name}号码需在 ${range} 之间：${invalid.map((n) => pad2(n)).join('、')} 超出范围`;
+  }
+  return '';
+}
+
+export function parseQuickNumbers(input, cfg) {
+  const text = normalizeQuickInput(input);
   if (!text) return { error: '请输入一注号码' };
-  const groups = text.split(/[+＋|｜]/).map((part) => (part.match(/\d+/g) || []).map(Number));
+  const parts = text.split(/[+|]/).map((part) => part.trim());
+  if (parts.length > 2) return { error: quickFormatError(cfg) };
+  const total = cfg.front.pick + cfg.back.pick;
   let front;
   let back;
-  const total = cfg.front.pick + cfg.back.pick;
-  if (groups.length === 2) {
-    [front, back] = groups;
-  } else if (groups.length === 1 && groups[0].length === total) {
-    front = groups[0].slice(0, cfg.front.pick);
-    back = groups[0].slice(cfg.front.pick);
+  if (parts.length === 2) {
+    front = quickPartNumbers(parts[0], cfg.front.pick);
+    back = quickPartNumbers(parts[1], cfg.back.pick);
   } else {
-    return { error: `格式应为${cfg.front.name} ${cfg.front.pick} 个号 + ${cfg.back.name} ${cfg.back.pick} 个号，例如 ${quickPlaceholder(cfg)}` };
+    const all = quickPartNumbers(parts[0], total);
+    if (all) {
+      front = all.slice(0, cfg.front.pick);
+      back = all.slice(cfg.front.pick);
+    }
   }
-  if (front.length !== cfg.front.pick || new Set(front).size !== cfg.front.pick || front.some((n) => n < 1 || n > cfg.front.max)) {
-    return { error: `${cfg.front.name}需要 ${cfg.front.pick} 个 01–${cfg.front.max} 之间不重复的号码` };
-  }
-  if (back.length !== cfg.back.pick || new Set(back).size !== cfg.back.pick || back.some((n) => n < 1 || n > cfg.back.max)) {
-    return { error: `${cfg.back.name}需要 ${cfg.back.pick} 个 01–${cfg.back.max} 之间不重复的号码` };
-  }
+  if (!front || !back) return { error: quickFormatError(cfg) };
+  const frontError = quickZoneError(front, cfg.front);
+  if (frontError) return { error: frontError };
+  const backError = quickZoneError(back, cfg.back);
+  if (backError) return { error: backError };
   return { front: front.sort((a, b) => a - b), back: back.sort((a, b) => a - b) };
 }
 
@@ -195,6 +252,7 @@ function quickCheckBlock(overview) {
   if (!draw) return '';
   const cfg = overview.game;
   const placeholder = quickPlaceholder(cfg);
+  const packedExample = quickPackedExample(cfg);
   return panel(
     h`<div class="stack-sm">
       <div class="card-head">
@@ -202,11 +260,13 @@ function quickCheckBlock(overview) {
         <span class="faint card-sub">对照第 ${draw.issue} 期开奖号码</span>
       </div>
       <p class="faint" style="font-size:var(--fs-xs); margin:0">
-        输入或粘贴一注号码（如 ${placeholder}），立即核对是否中奖，不保存。
+        直接输入或粘贴一注号码，空格、逗号和加号都可以省略（如 ${packedExample}，也可写 ${placeholder}）。
+        不带加号时，最后 ${cfg.back.pick} 个号是${cfg.back.name}。核对不保存。
       </p>
       <div class="cluster" style="gap:8px">
-        <input class="input input-sm" data-ref="quick-input" placeholder="${placeholder}"
-          inputmode="numeric" maxlength="80" aria-label="输入要核对的号码"
+        <input class="input input-sm" data-ref="quick-input" placeholder="${packedExample}"
+          inputmode="numeric" maxlength="80" autocomplete="off" enterkeyhint="go"
+          aria-label="输入要核对的号码，可连续输入 ${packedExample.length} 位数字"
           style="flex:1; min-width:190px" />
         <button class="btn btn-ghost btn-sm" data-act="quick-check">核对</button>
       </div>
@@ -279,14 +339,22 @@ export async function render(ctx) {
     )}
   </div>`);
 
+  node.querySelector('[data-ref="quick-input"]')?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    node.querySelector('[data-act="quick-check"]')?.click();
+  });
+
   ctx.register('quick-check', async (data, target) => {
+    const cfg = overview.game;
     const input = node.querySelector('[data-ref="quick-input"]');
     const out = node.querySelector('[data-ref="quick-result"]');
-    const parsed = parseQuickNumbers(input?.value, overview.game);
+    const parsed = parseQuickNumbers(input?.value, cfg);
     if (parsed.error) {
       out.replaceChildren(el(notice(h`<span>${parsed.error}</span>`, 'warn')));
       return;
     }
+    const checkedLabel = `${cfg.front.name} ${parsed.front.map(pad2).join(' ')} + ${cfg.back.name} ${parsed.back.map(pad2).join(' ')}`;
     target.disabled = true;
     try {
       const res = await ctx.api.evaluate({
@@ -298,10 +366,10 @@ export async function render(ctx) {
         el(
           r.won
             ? notice(
-                h`<span><strong>${r.name}</strong>（命中 ${r.frontHit}+${r.backHit}）· 基本投注 2 元中奖 ${fmtInt(r.amount)} 元</span>`,
+                h`<span>${checkedLabel} → <strong>${r.name}</strong>（命中 ${r.frontHit}+${r.backHit}）· 基本投注 2 元中奖 ${fmtInt(r.amount)} 元</span>`,
                 'good'
               )
-            : notice(h`<span>未中奖（命中 ${r.frontHit}+${r.backHit}）。单注 2 元，请理性购彩。</span>`)
+            : notice(h`<span>${checkedLabel} → 未中奖（命中 ${r.frontHit}+${r.backHit}）。单注 2 元，请理性购彩。</span>`)
         )
       );
     } catch (err) {
