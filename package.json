@@ -1,6 +1,6 @@
 {
   "name": "superlotto",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
   "type": "module",
   "description": "大乐透 · 双色球选号台 — 官方开奖数据、规则引擎、统计与选号，单容器自托管",
