@@ -1,4 +1,4 @@
-// 超级大乐透选号台 —— 零依赖 HTTP 服务：账号体系 + 静态前端 + JSON API + 定时同步。
+// SuperLotto 选号台（大乐透 · 双色球）—— 零依赖 HTTP 服务：账号体系 + 静态前端 + JSON API + 定时同步。
 import http from 'node:http';
 import path from 'node:path';
 import { createReadStream } from 'node:fs';

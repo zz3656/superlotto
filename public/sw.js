@@ -1,4 +1,4 @@
-/* 大乐透选号台 Service Worker
+/* SuperLotto 选号台 Service Worker
    代码类资源（HTML/JS/CSS）用 network-first：升级后不会拿旧脚本跑。
    /api 同样 network-first，失败时用最近一次缓存兜底（离线也能看上次的开奖）。
    图片/清单用 cache-first。 */

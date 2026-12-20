@@ -57,7 +57,8 @@ jobs:
 
           jq -e '.ok == true' /tmp/health.json > /dev/null
           jq -e '.draws > 1000' /tmp/health.json > /dev/null
-          echo "内置种子已生效：$(jq -r '.draws' /tmp/health.json) 期"
+          jq -e '.ssqDraws > 1000' /tmp/health.json > /dev/null
+          echo "内置种子已生效：大乐透 $(jq -r '.draws' /tmp/health.json) 期，双色球 $(jq -r '.ssqDraws' /tmp/health.json) 期"
 
           # 未登录访问受保护接口必须是 401（登录墙生效）
           code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8848/api/overview)
@@ -66,7 +67,8 @@ jobs:
 
           # 静态首页可访问
           curl -fsS http://127.0.0.1:8848/ -o /tmp/index.html
-          grep -q '大乐透选号台' /tmp/index.html
+          grep -q 'SuperLotto 选号台' /tmp/index.html
+          grep -q 'id="game-select"' /tmp/index.html
 
       - name: Dump container logs
         if: always()
@@ -117,8 +119,8 @@ jobs:
             type=semver,pattern={{major}}.{{minor}}
             type=sha,format=short
           labels: |
-            org.opencontainers.image.title=超级大乐透选号台
-            org.opencontainers.image.description=自托管的大乐透工具：官方开奖数据、规则引擎验票、统计与选号
+            org.opencontainers.image.title=SuperLotto 选号台（大乐透 · 双色球）
+            org.opencontainers.image.description=自托管的大乐透与双色球工具：官方开奖数据、规则引擎验票、统计与选号
             org.opencontainers.image.licenses=MIT
 
       - name: Build and push (已配置 Docker Hub)

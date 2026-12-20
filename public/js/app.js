@@ -199,7 +199,7 @@ async function render() {
   document.body.classList.remove('app-booting');
   if (gameSelect) gameSelect.value = state.game;
 
-  ctx.setTitle(mod.title || '大乐透选号台', '');
+  ctx.setTitle(mod.title || 'SuperLotto 选号台', '');
   view.replaceChildren(
     el(h`<div class="stack" style="gap:12px; padding-top:8px">
       <div class="skeleton" style="width:38%"></div>
