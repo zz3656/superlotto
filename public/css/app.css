@@ -1,21 +1,22 @@
 /* SuperLotto 选号台 —— 设计令牌与组件
-   色板：OKLCH，Restrained 策略。红/蓝只用于前后区号码球这一语义。 */
+   色板：OKLCH，Restrained 策略。墨蓝中性色 + 深墨蓝强调色；号码球保留红/蓝语义。 */
 
 :root {
-  --bg: oklch(1 0 0);
-  --surface: oklch(0.985 0.002 240);
-  --surface-2: oklch(0.962 0.004 240);
-  --surface-3: oklch(0.935 0.005 240);
-  --line: oklch(0.905 0.005 240);
-  --line-strong: oklch(0.84 0.008 240);
+  --bg: oklch(0.985 0.006 250);
+  --surface: oklch(0.972 0.009 250);
+  --surface-2: oklch(0.945 0.012 250);
+  --surface-3: oklch(0.915 0.015 250);
+  --line: oklch(0.885 0.012 250);
+  --line-strong: oklch(0.82 0.02 250);
 
-  --ink: oklch(0.22 0.012 240);
-  --ink-2: oklch(0.42 0.01 240);
-  --ink-3: oklch(0.545 0.008 240);
+  --ink: oklch(0.20 0.025 252);
+  --ink-2: oklch(0.39 0.016 250);
+  --ink-3: oklch(0.50 0.012 250);
   --on-ink: oklch(1 0 0);
 
-  --accent: oklch(0.52 0.12 235);
-  --accent-soft: oklch(0.94 0.03 235);
+  --accent: oklch(0.46 0.11 225);
+  --accent-soft: oklch(0.93 0.035 225);
+  --on-accent: oklch(1 0 0);
   --front: oklch(0.555 0.19 25);
   --front-soft: oklch(0.95 0.03 25);
   --back: oklch(0.5 0.16 258);
@@ -68,25 +69,26 @@
 }
 
 :root[data-theme='dark'] {
-  --bg: oklch(0.16 0.006 240);
-  --surface: oklch(0.205 0.008 240);
-  --surface-2: oklch(0.245 0.01 240);
-  --surface-3: oklch(0.29 0.012 240);
-  --line: oklch(0.3 0.01 240);
-  --line-strong: oklch(0.4 0.012 240);
+  --bg: oklch(0.17 0.012 250);
+  --surface: oklch(0.205 0.015 250);
+  --surface-2: oklch(0.24 0.018 250);
+  --surface-3: oklch(0.285 0.02 250);
+  --line: oklch(0.315 0.015 250);
+  --line-strong: oklch(0.42 0.02 250);
 
-  --ink: oklch(0.96 0.004 240);
-  --ink-2: oklch(0.79 0.006 240);
-  --ink-3: oklch(0.66 0.008 240);
-  --on-ink: oklch(0.16 0.006 240);
+  --ink: oklch(0.96 0.006 250);
+  --ink-2: oklch(0.79 0.009 250);
+  --ink-3: oklch(0.68 0.01 250);
+  --on-ink: oklch(0.17 0.012 250);
 
-  --accent: oklch(0.72 0.12 235);
-  --accent-soft: oklch(0.3 0.05 235);
+  --accent: oklch(0.72 0.11 225);
+  --accent-soft: oklch(0.28 0.06 225);
+  --on-accent: oklch(0.17 0.012 250);
   --front: oklch(0.68 0.17 25);
   --front-soft: oklch(0.29 0.06 25);
   --back: oklch(0.68 0.14 258);
   --back-soft: oklch(0.29 0.06 258);
-  --ball-ink: oklch(0.16 0.006 240);
+  --ball-ink: oklch(0.17 0.012 250);
   --warn: oklch(0.78 0.14 72);
   --warn-soft: oklch(0.3 0.06 75);
   --good: oklch(0.72 0.13 155);
@@ -230,6 +232,9 @@ select {
   font-weight: 450;
   display: block;
   margin-top: -2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 main {
@@ -276,6 +281,10 @@ main {
   transition: color var(--dur) var(--ease);
 }
 
+.tab:hover {
+  color: var(--ink);
+}
+
 .tab svg {
   width: 22px;
   height: 22px;
@@ -283,7 +292,7 @@ main {
 }
 
 .tab[aria-current='page'] {
-  color: var(--ink);
+  color: var(--accent);
   font-weight: 600;
 }
 
@@ -342,12 +351,14 @@ main {
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
+  min-width: 0;
 }
 
 .stack-sm {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
+  min-width: 0;
 }
 
 .cluster {
@@ -449,10 +460,14 @@ main {
 }
 
 .btn-primary {
-  background: var(--ink);
-  color: var(--on-ink);
+  background: var(--accent);
+  color: var(--on-accent);
   min-height: 48px;
   font-size: var(--fs-md);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: color-mix(in oklch, var(--accent) 86%, var(--ink));
 }
 
 .btn-primary:active:not(:disabled) {
@@ -465,6 +480,7 @@ main {
   color: var(--ink);
 }
 
+.btn-ghost:hover:not(:disabled),
 .btn-ghost:active:not(:disabled) {
   background: var(--surface-2);
 }
@@ -476,8 +492,10 @@ main {
   font-size: var(--fs-xs);
 }
 
+.btn-quiet:hover:not(:disabled),
 .btn-quiet:active {
   color: var(--ink);
+  background: var(--surface-2);
 }
 
 .btn-block {
@@ -502,6 +520,7 @@ main {
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 
+.icon-btn:hover,
 .icon-btn:active {
   background: var(--surface-2);
   color: var(--ink);
@@ -551,9 +570,13 @@ main {
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 
+.seg button:hover {
+  color: var(--ink);
+}
+
 .seg button[aria-pressed='true'] {
-  background: var(--ink);
-  color: var(--on-ink);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 
 /* --------------------------------- 胶囊 --------------------------------- */
@@ -574,11 +597,16 @@ main {
   transition: all var(--dur) var(--ease);
 }
 
-.chip[aria-pressed='true'] {
-  border-color: var(--ink);
+.chip:hover {
+  border-color: var(--line-strong);
   color: var(--ink);
-  background: var(--surface-2);
-  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
+.chip[aria-pressed='true'] {
+  border-color: var(--accent);
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .chip-row {
@@ -712,7 +740,7 @@ main {
 }
 
 .card-link:hover {
-  color: var(--ink);
+  color: var(--accent);
 }
 
 .draw-list {
@@ -753,7 +781,8 @@ main {
   background: var(--surface-2);
 }
 
-.draw-item:hover .draw-issue {
+.draw-item:hover .draw-issue,
+.draw-item:hover .draw-chevron {
   color: var(--accent);
 }
 
@@ -1184,13 +1213,13 @@ main {
 }
 
 .switch[aria-checked='true']::before {
-  background: var(--ink);
-  border-color: var(--ink);
+  background: var(--accent);
+  border-color: var(--accent);
 }
 
 .switch[aria-checked='true']::after {
   transform: translateX(18px);
-  background: var(--on-ink);
+  background: var(--on-accent);
 }
 
 details.disclosure {
@@ -1377,6 +1406,14 @@ details.disclosure .disclosure-body {
 @media (max-width: 420px) {
   .numgrid {
     grid-template-columns: repeat(6, 1fr);
+  }
+}
+
+/* 320px 级窄屏：6 个 44px 触控格放不下，降为 5 列 */
+@media (max-width: 360px) {
+  .numgrid,
+  .numgrid.narrow {
+    grid-template-columns: repeat(5, 1fr);
   }
 }
 
@@ -1674,14 +1711,12 @@ details.disclosure .disclosure-body {
 
 /* 还没确定登录态之前，不要闪一下顶栏和底部导航 */
 body.app-booting .topbar,
-body.app-booting .tabbar,
-body.app-booting .game-tabs {
+body.app-booting .tabbar {
   display: none !important;
 }
 
 body.app-login .topbar,
-body.app-login .tabbar,
-body.app-login .game-tabs {
+body.app-login .tabbar {
   display: none !important;
 }
 
@@ -1776,7 +1811,7 @@ body.app-login .game-tabs {
 
   .tab[aria-current='page'] {
     background: var(--surface-3);
-    color: var(--ink);
+    color: var(--accent);
     font-weight: 620;
     box-shadow: none;
   }
@@ -1802,59 +1837,108 @@ body.app-login .game-tabs {
   }
 }
 
-/* ----------------------------- 彩种 Tab 切换 ----------------------------- */
+/* ------------------------------- 彩种切换 ------------------------------- */
 
-.game-tabs {
-  position: sticky;
-  top: calc(var(--topbar-h) + env(safe-area-inset-top, 0px));
-  z-index: calc(var(--z-sticky) - 1);
-  padding: var(--sp-2) var(--sp-4);
-  background: color-mix(in oklch, var(--bg) 90%, transparent);
-  backdrop-filter: blur(12px);
-  border-bottom: 1px solid var(--line);
+.game-switch {
+  position: relative;
+  flex: 0 0 auto;
 }
 
-.game-tabs-inner {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 4px;
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 3px;
-  border: 1px solid var(--line);
-  border-radius: var(--r-md);
-  background: var(--surface-2);
-}
-
-.game-tab {
+.game-switch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   min-height: 44px;
-  padding: 0 var(--sp-3);
-  border: 0;
-  border-radius: 9px;
-  background: transparent;
-  color: var(--ink-2);
-  font-size: var(--fs-md);
+  padding: 0 9px 0 11px;
+  border-radius: var(--r-pill);
+  border: 1px solid color-mix(in oklch, var(--accent) 35%, var(--line-strong));
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: var(--fs-xs);
   font-weight: 650;
-  letter-spacing: 0.01em;
+  white-space: nowrap;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+
+.game-switch-btn:hover {
+  border-color: var(--accent);
+  background: color-mix(in oklch, var(--accent-soft) 80%, var(--surface));
+}
+
+.game-switch-btn[aria-expanded='true'] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+
+.game-switch-chevron {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+  transition: transform var(--dur) var(--ease);
+}
+
+.game-switch-btn[aria-expanded='true'] .game-switch-chevron {
+  transform: rotate(180deg);
+}
+
+.game-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: var(--z-nav);
+  min-width: 148px;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  box-shadow: 0 8px 24px oklch(0 0 0 / 0.16);
+}
+
+.game-menu[hidden] {
+  display: none;
+}
+
+.game-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--fs-sm);
+  font-weight: 550;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 
-.game-tab:hover {
+.game-menu-item:hover {
+  background: var(--surface-2);
   color: var(--ink);
-  background: var(--surface);
 }
 
-.game-tab[aria-selected='true'] {
-  background: var(--ink);
-  color: var(--on-ink);
-  box-shadow: 0 1px 3px oklch(0 0 0 / 0.18);
+.game-menu-item[aria-checked='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 650;
 }
 
-.game-tab:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.game-menu-check {
+  font-size: var(--fs-xs);
+  line-height: 1;
 }
 
 @media (max-width: 480px) {
@@ -1864,19 +1948,27 @@ body.app-login .game-tabs {
     padding-right: 12px;
   }
 
+  .game-switch-btn {
+    padding: 0 7px 0 9px;
+  }
+
   .chip-user {
     max-width: 64px;
   }
 }
 
-@media (min-width: 900px) {
-  .game-tabs {
-    padding-left: 34px;
-    padding-right: 34px;
+@media (max-width: 420px) {
+  /* 手机上标题区只剩几十像素，保留截断的副标题没有意义 */
+  .topbar-sub {
+    display: none;
   }
+}
 
-  .game-tabs-inner {
-    max-width: 880px;
+@media (max-width: 360px) {
+  /* 菜单 148px 宽，右对齐会超出 320px 屏幕左缘 */
+  .game-menu {
+    right: auto;
+    left: 0;
   }
 }
 

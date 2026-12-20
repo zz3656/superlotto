@@ -124,6 +124,11 @@ test('HTTP API：登录墙、JSON 校验、账号隔离、管理员、验票、�
     assert.equal(overview.status, 200);
     assert.ok(overview.data.latest?.front?.length === 5);
     assert.ok(overview.data.nextDraw?.issue);
+    assert.deepEqual(
+      overview.data.games.map((g) => g.key),
+      ['ssq', 'dlt'],
+      '彩种菜单顺序：双色球在前'
+    );
     assert.equal(overview.data.sync.enabled, false, '测试环境关闭后台自动同步');
     assert.equal(overview.data.sync.mode, 'disabled');
     assert.equal(overview.data.sync.dailyAt, '00:00');

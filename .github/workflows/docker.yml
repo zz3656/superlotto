@@ -68,8 +68,8 @@ jobs:
           # 静态首页可访问
           curl -fsS http://127.0.0.1:8848/ -o /tmp/index.html
           grep -q 'SuperLotto 选号台' /tmp/index.html
-          grep -q 'id="game-tabs"' /tmp/index.html
-          grep -q 'data-game="ssq"' /tmp/index.html
+          grep -q 'id="game-switch"' /tmp/index.html
+          grep -q 'id="game-switch-label"' /tmp/index.html
 
       - name: Dump container logs
         if: always()

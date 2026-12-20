@@ -5,8 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>SuperLotto 选号台</title>
     <meta name="description" content="超级大乐透与双色球官方开奖数据、规则引擎、统计与选号。自托管，不承诺中奖。" />
-    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141a20" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7fafe" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0b1015" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="选号台" />
     <meta name="mobile-web-app-capable" content="yes" />
@@ -85,6 +85,17 @@
             <div class="topbar-title" id="page-title">SuperLotto 选号台</div>
             <span class="topbar-sub" id="page-sub"></span>
           </div>
+          <div class="game-switch" id="game-switch">
+            <button type="button" class="game-switch-btn" id="game-switch-btn" aria-haspopup="menu"
+              aria-expanded="false" aria-controls="game-menu" aria-label="切换彩种，当前：双色球">
+              <span id="game-switch-label">双色球</span>
+              <svg class="game-switch-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            <div class="game-menu" id="game-menu" role="menu" aria-label="选择彩种" hidden></div>
+          </div>
           <button class="chip chip-user" id="user-chip" data-global="user" data-state="out" aria-label="登录或注册">登录</button>
           <button class="icon-btn" data-global="theme" aria-label="切换主题" title="切换主题（跟随系统 / 浅色 / 深色）">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round">
@@ -99,16 +110,7 @@
           </button>
         </header>
 
-        <div class="game-tabs" id="game-tabs" role="tablist" aria-label="彩种">
-          <div class="game-tabs-inner">
-            <button type="button" class="game-tab" role="tab" id="game-tab-ssq" data-game="ssq"
-              aria-controls="view" aria-selected="true" tabindex="0">双色球</button>
-            <button type="button" class="game-tab" role="tab" id="game-tab-dlt" data-game="dlt"
-              aria-controls="view" aria-selected="false" tabindex="-1">大乐透</button>
-          </div>
-        </div>
-
-        <main id="view" role="tabpanel" aria-labelledby="game-tab-ssq">
+        <main id="view">
           <div class="boot-splash" aria-label="正在加载">
             <div class="cluster" style="gap: 3px; justify-content: center">
               <span class="ball ball-front ball-lg">5</span>

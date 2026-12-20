@@ -1,7 +1,8 @@
 // 彩种配置：把原先写死的大乐透参数（35 选 5 + 12 选 2、追加、8 亿档、21:25）抽出来，
-// 供规则 / 统计 / 选号 / 预测 / 同步 / 页面共用。默认彩种始终是大乐透。
+// 供规则 / 统计 / 选号 / 预测 / 同步 / 页面共用。菜单顺序以双色球在前；
+// 未带 game 的旧 API 仍兼容为大乐透，界面默认彩种由前端选择（双色球）。
 
-export const GAME_KEYS = ['dlt', 'ssq'];
+export const GAME_KEYS = ['ssq', 'dlt'];
 
 export const GAMES = {
   dlt: {
@@ -68,6 +69,7 @@ export const GAMES = {
   },
 };
 
+/** 未指定或未知时保持大乐透，兼容旧 API 调用方；界面默认双色球由 public/js/api.js 决定 */
 export function normalizeGame(value) {
   const key = String(value || '').trim().toLowerCase();
   return GAMES[key] ? key : 'dlt';

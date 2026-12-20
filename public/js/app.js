@@ -42,13 +42,16 @@ const subEl = document.getElementById('page-sub');
 const toastEl = document.getElementById('toast');
 const tabbar = document.getElementById('tabbar');
 const userChip = document.getElementById('user-chip');
-const gameTabs = document.getElementById('game-tabs');
+const gameSwitchBtn = document.getElementById('game-switch-btn');
+const gameSwitchLabel = document.getElementById('game-switch-label');
+const gameMenu = document.getElementById('game-menu');
 
 const state = {
   overview: null,
   user: null,
   auth: null,
   game: getGame(),
+  games: [],
   busy: false,
 };
 
@@ -100,6 +103,8 @@ function parseRoute() {
 export async function loadOverview(force = false) {
   if (state.overview && !force) return state.overview;
   state.overview = await api.overview();
+  if (Array.isArray(state.overview.games) && state.overview.games.length) state.games = state.overview.games;
+  renderGameSwitcher();
   if (state.overview.user) setUser(state.overview.user, { silent: true });
   return state.overview;
 }
@@ -171,24 +176,66 @@ matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
   if ((localStorage.getItem('sl-theme') || 'auto') === 'auto') applyTheme('auto');
 });
 
-function syncGameTabs() {
-  if (!gameTabs) return;
-  for (const tab of gameTabs.querySelectorAll('[role="tab"]')) {
-    const active = tab.dataset.game === state.game;
-    tab.setAttribute('aria-selected', String(active));
-    tab.tabIndex = active ? 0 : -1;
+const FALLBACK_GAMES = [
+  { key: 'ssq', short: '双色球' },
+  { key: 'dlt', short: '大乐透' },
+];
+
+function gamesList() {
+  return state.games && state.games.length ? state.games : FALLBACK_GAMES;
+}
+
+function currentGameLabel(game = state.game) {
+  return gamesList().find((g) => g.key === game)?.short || (game === 'dlt' ? '大乐透' : '双色球');
+}
+
+function closeGameMenu({ focus = false } = {}) {
+  if (!gameMenu || !gameSwitchBtn) return;
+  gameMenu.hidden = true;
+  gameSwitchBtn.setAttribute('aria-expanded', 'false');
+  if (focus) gameSwitchBtn.focus();
+}
+
+function renderGameSwitcher() {
+  if (!gameSwitchBtn || !gameMenu || !gameSwitchLabel) return;
+  const label = currentGameLabel();
+  gameSwitchLabel.textContent = label;
+  gameSwitchBtn.setAttribute('aria-label', `切换彩种，当前：${label}`);
+  gameMenu.replaceChildren(
+    ...gamesList().map((g) =>
+      el(h`<button type="button" class="game-menu-item" role="menuitemradio" data-game="${g.key}"
+        aria-checked="${g.key === state.game ? 'true' : 'false'}">
+        <span>${g.short || g.name || g.key}</span>
+        <span class="game-menu-check" aria-hidden="true">${g.key === state.game ? '✓' : ''}</span>
+      </button>`)
+    )
+  );
+}
+
+function toggleGameMenu(force) {
+  if (!gameMenu || !gameSwitchBtn) return;
+  const open = force === undefined ? gameMenu.hidden : Boolean(force);
+  gameMenu.hidden = !open;
+  gameSwitchBtn.setAttribute('aria-expanded', String(open));
+  if (open) {
+    const active = gameMenu.querySelector('[aria-checked="true"]') || gameMenu.querySelector('[role="menuitemradio"]');
+    if (active) active.focus();
   }
-  const activeTab = gameTabs.querySelector('[role="tab"][aria-selected="true"]');
-  if (activeTab) view.setAttribute('aria-labelledby', activeTab.id);
 }
 
 function switchGame(game) {
-  const next = game === 'dlt' ? 'dlt' : 'ssq';
-  if (next === state.game) return;
-  state.game = setGame(next);
+  const restoreFocus = Boolean(gameMenu?.contains(document.activeElement));
+  if (!gamesList().some((g) => g.key === game) || game === state.game) {
+    closeGameMenu();
+    if (restoreFocus) gameSwitchBtn?.focus({ preventScroll: true });
+    return;
+  }
+  state.game = setGame(game);
   state.overview = null;
-  syncGameTabs();
-  toast(state.game === 'ssq' ? '已切换到 双色球' : '已切换到 大乐透', 1200);
+  closeGameMenu();
+  renderGameSwitcher();
+  if (restoreFocus) gameSwitchBtn?.focus({ preventScroll: true });
+  toast(`已切换到 ${currentGameLabel()}`, 1200);
   if (location.hash.startsWith('#/draw/')) location.hash = '#/home';
   else render();
 }
@@ -219,7 +266,8 @@ async function render() {
   }
   document.body.classList.toggle('app-login', page === 'login');
   document.body.classList.remove('app-booting');
-  syncGameTabs();
+  closeGameMenu();
+  renderGameSwitcher();
 
   ctx.setTitle(mod.title || 'SuperLotto 选号台', '');
   view.replaceChildren(
@@ -323,24 +371,53 @@ document.addEventListener('click', async (event) => {
 
 window.addEventListener('hashchange', render);
 
-if (gameTabs) {
-  gameTabs.addEventListener('click', (event) => {
-    const tab = event.target.closest('[role="tab"][data-game]');
-    if (tab) switchGame(tab.dataset.game);
+if (gameSwitchBtn && gameMenu) {
+  const gameSwitch = document.getElementById('game-switch');
+  gameSwitchBtn.addEventListener('click', () => toggleGameMenu());
+  gameSwitchBtn.addEventListener('keydown', (event) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      toggleGameMenu(true);
+    }
   });
-  gameTabs.addEventListener('keydown', (event) => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    const tabs = [...gameTabs.querySelectorAll('[role="tab"]')];
-    const current = tabs.indexOf(document.activeElement);
-    if (current < 0) return;
-    event.preventDefault();
-    let next = current;
-    if (event.key === 'ArrowLeft') next = (current - 1 + tabs.length) % tabs.length;
-    if (event.key === 'ArrowRight') next = (current + 1) % tabs.length;
+  gameMenu.addEventListener('click', (event) => {
+    const item = event.target.closest('[role="menuitemradio"][data-game]');
+    if (item) switchGame(item.dataset.game);
+  });
+  gameMenu.addEventListener('keydown', (event) => {
+    if (event.key === 'Tab') {
+      // 菜单模式下 Tab 直接离开并收起，不把焦点困在菜单项之间
+      closeGameMenu();
+      return;
+    }
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Escape'].includes(event.key)) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeGameMenu({ focus: true });
+      return;
+    }
+    const items = [...gameMenu.querySelectorAll('[role="menuitemradio"]')];
+    const current = items.indexOf(document.activeElement);
+    let next = current < 0 ? 0 : current;
+    if (event.key === 'ArrowDown') next = (next + 1) % items.length;
+    if (event.key === 'ArrowUp') next = (next - 1 + items.length) % items.length;
     if (event.key === 'Home') next = 0;
-    if (event.key === 'End') next = tabs.length - 1;
-    tabs[next].focus();
-    switchGame(tabs[next].dataset.game);
+    if (event.key === 'End') next = items.length - 1;
+    event.preventDefault();
+    items[next]?.focus();
+  });
+  // 键盘 Tab 离开菜单、或焦点被移出顶栏时收起菜单
+  gameSwitch?.addEventListener('focusout', () => {
+    if (gameMenu.hidden) return;
+    requestAnimationFrame(() => {
+      if (!gameSwitch.contains(document.activeElement)) closeGameMenu();
+    });
+  });
+  document.addEventListener('click', (event) => {
+    if (!gameMenu.hidden && !event.target.closest('#game-switch')) closeGameMenu();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !gameMenu.hidden) closeGameMenu({ focus: true });
   });
 }
 
